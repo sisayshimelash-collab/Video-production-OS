@@ -100,9 +100,10 @@ function getProvider() {
  * @param {string}      jobId       - Job ID (for directory path)
  * @param {Object}      log         - Child logger with jobId context
  * @param {string|null} voiceModel  - edge-tts voice override (null = use config default)
+ * @param {Object}      modeConfig  - Video mode configuration (optional)
  * @returns {Promise<TtsResult & {actualDuration: number}>}
  */
-async function generateSceneAudio(scene, jobId, log, voiceModel = null) {
+async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConfig = null) {
   const audioDir = path.join(config.storage.jobs, jobId, 'audio');
   fs.mkdirSync(audioDir, { recursive: true });
 
@@ -116,6 +117,7 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null) {
     const result = await provider.generateAudio(scene.text, audioPath, {
       durationHint: scene.durationHint,
       voiceModel,
+      modeConfig, // Pass mode config to provider
     });
 
     const actualDuration = await getAudioDuration(audioPath);
@@ -146,10 +148,22 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null) {
  * @param {Object}      log          - Child logger
  * @param {Function}    onProgress   - Called after each scene completes
  * @param {string|null} voiceModel   - edge-tts voice override
+ * @param {Object}      modeConfig   - Video mode configuration
  * @returns {Promise<Scene[]>}
  */
-async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel = null) {
+async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel = null, modeConfig = null) {
   const updatedScenes = [];
+
+  // Log voice pacing settings from mode config
+  if (modeConfig?.voice?.pacingMultiplier) {
+    log.info(
+      { 
+        videoMode: modeConfig.id,
+        pacingMultiplier: modeConfig.voice.pacingMultiplier 
+      }, 
+      'Using voice pacing from video mode configuration'
+    );
+  }
 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
@@ -159,8 +173,8 @@ async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel 
       `Generating audio for scene ${i + 1}/${scenes.length}`
     );
 
-    // Pass null for toneStyle to use config defaults
-    const result = await generateSceneAudio(scene, jobId, log, voiceModel, null);
+    // Pass modeConfig to generateSceneAudio
+    const result = await generateSceneAudio(scene, jobId, log, voiceModel, modeConfig);
 
     updatedScenes.push({
       ...scene,

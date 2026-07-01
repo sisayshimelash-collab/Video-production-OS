@@ -49,11 +49,25 @@ const OUTPUT_WIDTH = 1920;
 const OUTPUT_HEIGHT = 1080;
 const OUTPUT_FPS = 30;
 
-function buildScaleFilter() {
-  return (
-    `scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=decrease,` +
-    `pad=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:(ow-iw)/2:(oh-ih)/2:black`
-  );
+function buildScaleFilter(width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fillVertical = false) {
+  // For vertical videos (9:16), we want to fill the full height and crop horizontally
+  // For horizontal videos (16:9), we want to fit inside with letterboxing
+  const aspectRatio = width / height;
+  
+  if (fillVertical && aspectRatio < 1) {
+    // Vertical video (width < height): Fill height, crop width
+    // Use 'increase' to make image bigger, then crop to exact dimensions
+    return (
+      `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+      `crop=${width}:${height}`
+    );
+  } else {
+    // Horizontal video or default: Fit inside with letterboxing
+    return (
+      `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`
+    );
+  }
 }
 
 // ─── FFmpeg text sanitizer ────────────────────────────────────────────────────
@@ -188,18 +202,18 @@ const KB_MAX_DURATION_SECONDS = 30;
  * @param {number} durationSecs - Clip duration in seconds
  * @returns {string}            - FFmpeg -vf filter string
  */
-function buildKenBurnsFilter(preset, durationSecs) {
-  const frames = Math.ceil(durationSecs * OUTPUT_FPS);
+function buildKenBurnsFilter(preset, durationSecs, width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fps = OUTPUT_FPS) {
+  const frames = Math.ceil(durationSecs * fps);
 
-  // zoompan operates at the SOURCE image resolution.
-  // We then pipe through scale+pad to reach 1920×1080.
+  // For vertical videos, zoompan should fill the entire height
+  // The 's' parameter sets the output size, which zoompan will fill
   const zoompan =
     `zoompan=z='${preset.z}':x='${preset.x}':y='${preset.y}'` +
-    `:d=${frames}:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:fps=${OUTPUT_FPS}`;
+    `:d=${frames}:s=${width}x${height}:fps=${fps}`;
 
-  // fps filter after zoompan ensures exactly OUTPUT_FPS throughout
+  // fps filter after zoompan ensures exactly target FPS throughout
   // format ensures pixel format is compatible with libx264
-  return `${zoompan},fps=${OUTPUT_FPS},format=yuv420p`;
+  return `${zoompan},fps=${fps},format=yuv420p`;
 }
 
 /**
@@ -220,18 +234,25 @@ async function renderKenBurnsClip(
   clipPath,
   sceneIndex,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
+  modeConfig = null,
 ) {
+  // Get Ken Burns max duration from mode config if available
+  const kbMaxDuration = modeConfig?.visual?.kenBurnsMaxDuration ?? KB_MAX_DURATION_SECONDS;
+  
   // Performance guard — zoompan is O(frames) CPU cost
-  if (videoDuration > KB_MAX_DURATION_SECONDS) {
+  if (videoDuration > kbMaxDuration) {
     log.info(
-      { sceneIndex, videoDuration, limit: KB_MAX_DURATION_SECONDS },
+      { sceneIndex, videoDuration, limit: kbMaxDuration },
       "Clip too long for Ken Burns — using static image",
     );
-    return renderImageClip(imagePath, videoDuration, clipPath, log);
+    return renderImageClip(imagePath, videoDuration, clipPath, log, width, height, fps);
   }
 
   const preset = KEN_BURNS_PRESETS[sceneIndex % KEN_BURNS_PRESETS.length];
-  const vf = buildKenBurnsFilter(preset, videoDuration);
+  const vf = buildKenBurnsFilter(preset, videoDuration, width, height, fps);
 
   log.info(
     { sceneIndex, preset: preset.name, videoDuration },
@@ -251,7 +272,7 @@ async function renderKenBurnsClip(
     "-c:v",
     "libx264",
     "-r",
-    String(OUTPUT_FPS),
+    String(fps),
     "-vf",
     vf,
     "-pix_fmt",
@@ -278,7 +299,13 @@ async function renderImageClip(
   videoDuration,
   clipPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
+  // Check if vertical aspect ratio (width < height)
+  const fillVertical = width < height;
+  
   const args = [
     "-y",
     "-loop",
@@ -293,11 +320,11 @@ async function renderImageClip(
     "-tune",
     "stillimage",
     "-r",
-    String(OUTPUT_FPS),
+    String(fps),
     "-pix_fmt",
     "yuv420p",
     "-vf",
-    buildScaleFilter(),
+    buildScaleFilter(width, height, fillVertical),
     clipPath,
   ];
   await runFFmpeg(args, log);
@@ -321,8 +348,12 @@ async function renderVideoClip(
   targetDuration,
   clipPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   const needsLoop = stockDuration < targetDuration;
+  const fillVertical = width < height;
 
   if (needsLoop) {
     log.info(
@@ -344,11 +375,11 @@ async function renderVideoClip(
     "-c:v",
     "libx264",
     "-r",
-    String(OUTPUT_FPS),
+    String(fps),
     "-pix_fmt",
     "yuv420p",
     "-vf",
-    buildScaleFilter(),
+    buildScaleFilter(width, height, fillVertical),
     clipPath,
   ];
   await runFFmpeg(args, log);
@@ -377,6 +408,9 @@ async function renderAnimatedStatCard(
   clipPath,
   backgroundVideoPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   const { label = "STAT", value = 0, suffix = "" } = componentData;
 
@@ -385,7 +419,6 @@ async function renderAnimatedStatCard(
 
   const targetValue = Number(value);
   const duration = videoDuration;
-  const fps = OUTPUT_FPS;
 
   // Timing: Numbers appear at 35% into scene for 3.5 seconds  
   const appearTime = Math.round(duration * 0.35 * 10) / 10;
@@ -406,7 +439,7 @@ async function renderAnimatedStatCard(
     ];
 
     filterComplex = 
-      `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];` +
+      `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
       `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
@@ -469,6 +502,9 @@ async function renderAnimatedTimeline(
   clipPath,
   backgroundVideoPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   const { year = "2024", event = "EVENT", detail = "" } = componentData;
 
@@ -477,8 +513,7 @@ async function renderAnimatedTimeline(
   const cleanDetail = sanitizeForFFmpeg(detail, 60);
 
   const duration = videoDuration;
-  const fps = OUTPUT_FPS;
-  const lineWidth = Math.floor(OUTPUT_WIDTH - 320);
+  const lineWidth = Math.floor(width - 320);
 
   // Timeline appears at 25% into scene for 4 seconds
   const appearTime = Math.round(duration * 0.25 * 10) / 10;
@@ -556,13 +591,15 @@ async function renderAnimatedChart(
   clipPath,
   backgroundVideoPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   const { title = "COMPARISON", metricLabel = "", entities = [] } = componentData;
 
   const cleanTitle = sanitizeForFFmpeg(title, 40);
 
   const duration = videoDuration;
-  const fps = OUTPUT_FPS;
 
   const safeEntities = entities.slice(0, 4);
   const maxValue = Math.max(...safeEntities.map((e) => Number(e.value) || 0), 1);
@@ -571,9 +608,9 @@ async function renderAnimatedChart(
   const BAR_HEIGHT = 80;
   const BAR_GAP = 60;
   const BAR_AREA_LEFT = 320;
-  const BAR_AREA_WIDTH = OUTPUT_WIDTH - 160 - BAR_AREA_LEFT;
+  const BAR_AREA_WIDTH = width - 160 - BAR_AREA_LEFT;
 
-  const startY = (OUTPUT_HEIGHT - safeEntities.length * (BAR_HEIGHT + BAR_GAP)) / 2 + 80;
+  const startY = (height - safeEntities.length * (BAR_HEIGHT + BAR_GAP)) / 2 + 80;
 
   // Chart appears at 40% into scene for 4 seconds
   const appearTime = Math.round(duration * 0.4 * 10) / 10;
@@ -584,9 +621,9 @@ async function renderAnimatedChart(
 
   if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
     inputArgs = ["-y", "-stream_loop", "-1", "-i", backgroundVideoPath];
-    filterStart = `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,`;
+    filterStart = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,`;
   } else {
-    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`];
+    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${width}x${height}:d=${duration}:r=${fps}`];
     filterStart = `[0:v]`;
   }
 
@@ -666,6 +703,9 @@ async function renderAnimatedQuote(
   clipPath,
   backgroundVideoPath,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   const { quote = "Quote", author = "" } = componentData;
 
@@ -676,7 +716,6 @@ async function renderAnimatedQuote(
   const cleanAuthor = sanitizeForFFmpeg(author, 40);
 
   const duration = videoDuration;
-  const fps = OUTPUT_FPS;
 
   let filterComplex;
   let inputArgs;
@@ -684,7 +723,7 @@ async function renderAnimatedQuote(
   if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
     inputArgs = ["-y", "-stream_loop", "-1", "-i", backgroundVideoPath];
     filterComplex =
-      `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];` +
+      `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.65:t=fill,` +
       `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b@0.8:t=fill,` +
@@ -692,7 +731,7 @@ async function renderAnimatedQuote(
       `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
-    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`];
+    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${width}x${height}:d=${duration}:r=${fps}`];
     filterComplex =
       `[0:v]drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b:t=fill,` +
@@ -747,6 +786,9 @@ async function renderPrimitiveClip(
   clipPath,
   scene,
   log,
+  width = OUTPUT_WIDTH,
+  height = OUTPUT_HEIGHT,
+  fps = OUTPUT_FPS,
 ) {
   log.info(
     { sceneIndex: scene.index, primitive: asset.primitive, videoDuration },
@@ -765,40 +807,52 @@ async function renderPrimitiveClip(
     case "stat_card":
       await renderAnimatedStatCard(
         componentData,
-        videoDuration, // ← Changed
+        videoDuration,
         clipPath,
         backgroundPath,
         log,
+        width,
+        height,
+        fps,
       );
       break;
 
     case "timeline_card":
       await renderAnimatedTimeline(
         componentData,
-        videoDuration, // ← Changed
+        videoDuration,
         clipPath,
         backgroundPath,
         log,
+        width,
+        height,
+        fps,
       );
       break;
 
     case "comparison_chart":
       await renderAnimatedChart(
         componentData,
-        videoDuration, // ← Changed
+        videoDuration,
         clipPath,
         backgroundPath,
         log,
+        width,
+        height,
+        fps,
       );
       break;
 
     case "quote_card":
       await renderAnimatedQuote(
         componentData,
-        videoDuration, // ← Changed
+        videoDuration,
         clipPath,
         backgroundPath,
         log,
+        width,
+        height,
+        fps,
       );
       break;
 
@@ -809,10 +863,13 @@ async function renderPrimitiveClip(
       await renderPrimitive(asset.primitive, asset.componentData, pngPath);
       await renderKenBurnsClip(
         pngPath,
-        videoDuration, // ← Changed
+        videoDuration,
         clipPath,
         scene.index,
         log,
+        width,
+        height,
+        fps,
       );
       try {
         fs.unlinkSync(pngPath);
@@ -839,7 +896,7 @@ async function renderPrimitiveClip(
  * @param {string} clipPath - Output path for silent video clip
  * @param {Object} log
  */
-async function renderSceneClip(scene, clipPath, log) {
+async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
   if (!scene.assets || scene.assets.length === 0) {
     throw new RenderError(`Scene ${scene.index} has no assets`);
   }
@@ -867,6 +924,9 @@ async function renderSceneClip(scene, clipPath, log) {
       clipPath,
       scene,  // Pass full scene for background asset access
       log,
+      outputWidth,
+      outputHeight,
+      outputFps,
     );
     
     // Validate the rendered clip
@@ -898,26 +958,36 @@ async function renderSceneClip(scene, clipPath, log) {
     await renderVideoClip(
       asset.localPath,
       stockDuration,
-      videoDuration, // ← Changed from audioPath, audioDuration
+      videoDuration,
       clipPath,
       log,
+      outputWidth,
+      outputHeight,
+      outputFps,
     );
   } else if (asset.panEffect) {
     // image_pan strategy — Ken Burns slow zoom/pan effect
     await renderKenBurnsClip(
       asset.localPath,
-      videoDuration, // ← Changed from audioPath, audioDuration
+      videoDuration,
       clipPath,
       scene.index,
       log,
+      outputWidth,
+      outputHeight,
+      outputFps,
+      modeConfig,
     );
   } else {
     // Standard stock image — static with scale/pad
     await renderImageClip(
       asset.localPath,
-      videoDuration, // ← Changed from audioPath, audioDuration
+      videoDuration,
       clipPath,
       log,
+      outputWidth,
+      outputHeight,
+      outputFps,
     );
   }
 
@@ -941,7 +1011,7 @@ async function renderSceneClip(scene, clipPath, log) {
  * @param {string} outputPath - Final video output
  * @param {Object} log
  */
-async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log) {
+async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, preset = 'medium', crf = 23) {
   // Special case: single scene
   if (silentClipPaths.length === 1) {
     log.info("Single scene — muxing video + audio directly");
@@ -952,7 +1022,7 @@ async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log) 
       "-i", audioPaths[0],
       "-c:v", "copy",  // Copy video stream (already encoded)
       "-c:a", "aac",   // Encode audio to AAC for MP4 container
-      "-b:a", "128k",
+      "-b:a", "192k",
       "-shortest",
       outputPath
     ], log);
@@ -1036,7 +1106,29 @@ async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log) 
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
-async function renderVideo(scenes, jobId, log, onProgress) {
+async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null) {
+  // Use mode config resolution if available, fallback to defaults
+  const OUTPUT_WIDTH_DYNAMIC = modeConfig?.resolution?.width ?? 1920;
+  const OUTPUT_HEIGHT_DYNAMIC = modeConfig?.resolution?.height ?? 1080;
+  const OUTPUT_FPS_DYNAMIC = modeConfig?.fps ?? 30;
+  const RENDERING_PRESET = modeConfig?.rendering?.preset ?? 'medium';
+  const RENDERING_CRF = modeConfig?.rendering?.crf ?? 23;
+  
+  // Log mode-specific rendering settings
+  if (modeConfig) {
+    log.info(
+      {
+        videoMode: modeConfig.id,
+        resolution: `${OUTPUT_WIDTH_DYNAMIC}x${OUTPUT_HEIGHT_DYNAMIC}`,
+        aspectRatio: modeConfig.aspectRatio,
+        fps: OUTPUT_FPS_DYNAMIC,
+        preset: RENDERING_PRESET,
+        crf: RENDERING_CRF,
+      },
+      'Using rendering settings from video mode configuration'
+    );
+  }
+  
   const clipsDir = path.join(config.storage.jobs, jobId, "clips");
   const exportsDir = path.join(config.storage.exports, jobId);
 
@@ -1069,7 +1161,7 @@ async function renderVideo(scenes, jobId, log, onProgress) {
     // Fall back to a solid black clip of the correct duration so the final
     // video keeps all its audio and timing intact.
     try {
-      await renderSceneClip(scene, clipPath, log);
+      await renderSceneClip(scene, clipPath, log, OUTPUT_WIDTH_DYNAMIC, OUTPUT_HEIGHT_DYNAMIC, OUTPUT_FPS_DYNAMIC, modeConfig);
     } catch (sceneErr) {
       log.error(
         { sceneIndex: scene.index, err: sceneErr.message },
@@ -1079,7 +1171,7 @@ async function renderVideo(scenes, jobId, log, onProgress) {
       await runFFmpeg([
         "-y",
         "-f", "lavfi",
-        "-i", `color=c=black:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:r=${OUTPUT_FPS}`,
+        "-i", `color=c=black:s=${OUTPUT_WIDTH_DYNAMIC}x${OUTPUT_HEIGHT_DYNAMIC}:r=${OUTPUT_FPS_DYNAMIC}`,
         "-t", String(scene.actualDuration),
         "-an",
         "-c:v", "libx264",
@@ -1104,7 +1196,7 @@ async function renderVideo(scenes, jobId, log, onProgress) {
   
   // Phase 3: Assemble final video (concat silent clips + audio, then mux)
   log.info({ sceneCount: scenes.length }, "Assembling final video with audio");
-  await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log);
+  await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, RENDERING_PRESET, RENDERING_CRF);
 
   if (onProgress) {
     onProgress({

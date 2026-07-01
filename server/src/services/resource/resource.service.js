@@ -569,7 +569,7 @@ async function downloadAsset(
  * @param {Object}    log
  * @returns {Promise<AssetRef[]>}
  */
-async function fetchSceneAssets(scene, jobId, usedIds, log) {
+async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
   const sceneLog = log.child({ sceneIndex: scene.index });
   const strategy = resolveAssetStrategy(scene);
   const contract = scene.visualContract;
@@ -1131,13 +1131,27 @@ async function fetchSceneAssets(scene, jobId, usedIds, log) {
  * unexpected errors, only the specific "no assets found" failure mode
  * that previously had no graceful path.
  */
-async function fetchAllSceneAssets(scenes, jobId, log, onProgress) {
+async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = null) {
   const usedIds = new Set();
   const updatedScenes = [];
 
   // Summary counters for logging
   const counts = { primitive: 0, image_pan: 0, stock: 0 };
   let placeholderCount = 0;
+
+  // Log mode-specific asset preferences
+  if (modeConfig) {
+    log.info(
+      {
+        videoMode: modeConfig.id,
+        preferVideo: modeConfig.assets.preferVideo,
+        videoToImageRatio: modeConfig.assets.videoToImageRatio,
+        allowPrimitives: modeConfig.assets.allowPrimitives,
+        primitiveFrequency: modeConfig.assets.primitiveFrequency,
+      },
+      'Using asset preferences from video mode configuration'
+    );
+  }
 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
@@ -1149,7 +1163,7 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress) {
       `Processing scene ${i + 1}/${scenes.length}`,
     );
 
-    const assets = await fetchSceneAssets(scene, jobId, usedIds, log);
+    const assets = await fetchSceneAssets(scene, jobId, usedIds, log, modeConfig);
 
     const usedPlaceholder = assets.some(
       (a) => a.type === "primitive" && a.primitive === "quote_card" && a.fallbackReason,

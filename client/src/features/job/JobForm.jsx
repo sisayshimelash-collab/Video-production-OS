@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import api from '../../lib/api'
 
 const PLACEHOLDER = `Paste your video script here.
 
@@ -41,28 +42,53 @@ const VOICE_OPTIONS = [
 ]
 
 const DEFAULT_VOICE = VOICE_OPTIONS[0].value
+const DEFAULT_VIDEO_MODE = 'documentary'
 
 /**
- * JobForm — script input, narration settings, and job submission.
+ * JobForm — script input, narration settings, video mode selector, and job submission.
  *
- * @param {Function} onSubmit  - Called with { script, voiceModel }
+ * @param {Function} onSubmit  - Called with { script, voiceModel, videoMode }
  * @param {boolean}  disabled  - Disables the form while a job is running
  */
 export function JobForm({ onSubmit, disabled }) {
-  const [script, setScript]       = useState('')
+  const [script, setScript]         = useState('')
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
+  const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
+  const [modes, setModes]           = useState([])
+  const [loadingModes, setLoadingModes] = useState(true)
+
+  // Fetch available video modes on mount
+  useEffect(() => {
+    async function fetchModes() {
+      try {
+        const response = await api.get('/jobs/modes')
+        setModes(response.data)
+      } catch (err) {
+        console.error('Failed to fetch video modes:', err)
+        // Fallback to default if fetch fails
+        setModes([
+          { id: 'documentary', label: 'Documentary', description: 'Cinematic, slow-paced', aspectRatio: '16:9' }
+        ])
+      } finally {
+        setLoadingModes(false)
+      }
+    }
+    fetchModes()
+  }, [])
 
   function handleSubmit(e) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
-      onSubmit({ script: trimmed, voiceModel })
+      onSubmit({ script: trimmed, voiceModel, videoMode })
     }
   }
 
   const charCount   = script.length
   const isValid     = script.trim().length >= 10
   const isOverLimit = charCount > 50000
+
+  const selectedMode = modes.find(m => m.id === videoMode)
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
@@ -95,12 +121,54 @@ export function JobForm({ onSubmit, disabled }) {
         </div>
       </div>
 
-      {/* Narration settings panel */}
-      <div className="bg-zinc-50 border border-zinc-100 rounded-lg px-4 py-3 space-y-2">
+      {/* Production settings panel */}
+      <div className="bg-zinc-50 border border-zinc-100 rounded-lg px-4 py-3 space-y-3">
         <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-          Narration Settings
+          Production Settings
         </p>
 
+        {/* Video Mode Selector */}
+        <div className="flex flex-col gap-1">
+          <label
+            htmlFor="video-mode-select"
+            className="text-xs font-medium text-zinc-600"
+          >
+            Video Mode
+          </label>
+
+          <select
+            id="video-mode-select"
+            value={videoMode}
+            onChange={(e) => setVideoMode(e.target.value)}
+            disabled={disabled || loadingModes}
+            className="
+              w-full text-sm px-3 py-2 rounded-md
+              bg-white border border-zinc-200 text-zinc-800
+              focus:outline-none focus:ring-1 focus:ring-zinc-400
+              disabled:opacity-50 disabled:cursor-not-allowed
+              transition-colors
+            "
+          >
+            {loadingModes ? (
+              <option>Loading modes...</option>
+            ) : (
+              modes.map((mode) => (
+                <option key={mode.id} value={mode.id}>
+                  {mode.label} ({mode.aspectRatio}) — {mode.description}
+                </option>
+              ))
+            )}
+          </select>
+
+          {/* Mode description */}
+          {selectedMode && (
+            <p className="text-[11px] text-zinc-500 leading-snug">
+              📐 {selectedMode.aspectRatio} · {selectedMode.description}
+            </p>
+          )}
+        </div>
+
+        {/* Voice Model Selector */}
         <div className="flex flex-col gap-1">
           <label
             htmlFor="voice-model-select"
@@ -140,7 +208,7 @@ export function JobForm({ onSubmit, disabled }) {
 
       <button
         type="submit"
-        disabled={disabled || !isValid || isOverLimit}
+        disabled={disabled || !isValid || isOverLimit || loadingModes}
         className="
           w-full py-2.5 px-4 text-sm font-medium
           bg-zinc-900 text-white rounded-lg

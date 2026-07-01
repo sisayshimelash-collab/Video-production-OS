@@ -3,8 +3,10 @@
 const logger = require("../lib/logger");
 const config = require("../config");
 const jobManager = require("./job.manager");
+const { getModeConfig } = require("../config/modes.config");
 const { parseScript } = require("../services/parser/parser.service");
 const { enrichScenesWithGemini } = require("../services/parser/gemini.service");
+const { analyzeNarrative } = require("../services/narrative/narrative.service");
 const {
   batchDetectEntities,
 } = require("../services/entity/entity-detector.service");
@@ -44,12 +46,18 @@ const { renderVideo } = require("../services/video/video.service");
  */
 async function runPipeline(jobId) {
   const log = logger.child({ jobId });
-  log.info("Pipeline started");
+  
+  // Get job to access video mode configuration
+  const initialJob = jobManager.getJob(jobId);
+  const modeConfig = getModeConfig(initialJob.videoMode || 'documentary');
+  
+  log.info({ videoMode: initialJob.videoMode, modeConfig: modeConfig.label }, "Pipeline started with video mode");
 
   // --- Stage 1: PARSING + PROMPT ENRICHMENT ---
   try {
     const job = jobManager.transitionJob(jobId, "PARSING", {
       progress: { stage: "parsing", percent: 0, message: "Parsing script..." },
+      modeConfig, // Store mode config in job for downstream access
     });
 
     // Step 1a: Parse script into scenes with local visual prompts
@@ -58,17 +66,34 @@ async function runPipeline(jobId) {
 
     jobManager.updateProgress(jobId, {
       stage: "parsing",
+      percent: 20,
+      message: "Analyzing narrative structure...",
+    });
+
+    // Step 1b: NARRATIVE INTELLIGENCE - Analyze complete script structure
+    // This provides context for all downstream decisions
+    const narrativeContext = await analyzeNarrative(
+      job.script,
+      manifest.scenes,
+      config.gemini?.apiKey || "",
+      log
+    );
+
+    jobManager.updateProgress(jobId, {
+      stage: "parsing",
       percent: 40,
       message: "Generating visual search queries...",
     });
 
-    // Step 1b: Enrich all scene visual prompts in one Gemini call
+    // Step 1c: Enrich all scene visual prompts in one Gemini call
+    // Now with narrative context to improve prompt quality
     // Falls back to local prompts silently if Gemini is unavailable
     const enrichedScenes = await enrichScenesWithGemini(
       job.script,
       manifest.scenes,
       config.gemini?.apiKey || "",
       log,
+      narrativeContext  // Pass narrative context to Gemini
     );
 
     jobManager.updateProgress(jobId, {
@@ -77,7 +102,7 @@ async function runPipeline(jobId) {
       message: "Detecting named entities...",
     });
 
-    // Step 1c: Entity detection pass - identify real entities (people, places, orgs, events)
+    // Step 1d: Entity detection pass - identify real entities (people, places, orgs, events)
     // This enables intelligent routing to Wikimedia Commons for actual images
     // CRITICAL: Entity detection must never fail the pipeline - graceful degradation to stock providers
     let scenesWithEntities;
@@ -127,8 +152,19 @@ async function runPipeline(jobId) {
       }));
     }
 
+    // Enrich scenes with narrative context metadata
+    const scenesWithNarrative = scenesWithEntities.map((scene, index) => ({
+      ...scene,
+      narrativeContext: {
+        position: narrativeContext.structure[index].narrativePosition,
+        phase: narrativeContext.structure[index].narrativePhase,
+        emotionalIntensity: narrativeContext.emotionalFlow[index].emotionalIntensity
+      }
+    }));
+
     jobManager.transitionJob(jobId, "GENERATING_VOICE", {
-      scenes: scenesWithEntities,
+      scenes: scenesWithNarrative,
+      narrativeContext: narrativeContext.themes, // Store themes at job level
       progress: {
         stage: "generating_voice",
         percent: 0,
@@ -152,6 +188,7 @@ async function runPipeline(jobId) {
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
       job.voiceModel || null,   // per-job voice override from the UI
+      modeConfig,               // Pass mode config for voice pacing
     );
 
     jobManager.transitionJob(jobId, "FETCHING_ASSETS", {
@@ -176,6 +213,7 @@ async function runPipeline(jobId) {
       jobId,
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
+      modeConfig, // Pass mode config for asset selection preferences
     );
 
     jobManager.transitionJob(jobId, "RENDERING", {
@@ -199,6 +237,7 @@ async function runPipeline(jobId) {
       jobId,
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
+      modeConfig, // Pass mode config for rendering settings
     );
 
     // Extract and store attribution metadata for legal compliance (REQ-7.1, REQ-7.2, REQ-7.3, REQ-7.4)

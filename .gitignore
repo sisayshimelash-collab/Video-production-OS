@@ -1,19 +1,118 @@
+# Dependencies
 node_modules/
 dist/
+
+# Environment variables (NEVER COMMIT API KEYS!)
 .env
 .env.local
+*.env.local
+.env.production
+
+# Kiro IDE
+.kiro
 
 # Runtime storage — never commit generated assets or job state
 server/storage/
+server/storage/**/*
 
-# OS
+# Generated assets (images, videos, audio)
+*.mp4
+*.mp3
+*.wav
+*.avi
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.svg
+
+# EXCEPTION: Keep placeholder images in public folders
+!client/public/**/*.png
+!client/public/**/*.jpg
+!client/public/**/*.svg
+
+# Documentation markdown (generated/status files - keep README.md and main docs)
+*COMPLETE*.md
+*STATUS*.md
+*CLEANED*.md
+*SESSION*.md
+*READY*.md
+*FIX*.md
+*SUMMARY*.md
+*IMPLEMENTATION*.md
+*GUIDE*.md
+*REFERENCE*.md
+*SCRIPTS*.md
+PHASE_*.md
+FEATURE_*.md
+MODE_*.md
+NARRATIVE_*.md
+VIDEO_MODE_*.md
+
+# EXCEPTION: Keep essential documentation
+!README.md
+!CONTRIBUTING.md
+!CHANGELOG.md
+!LICENSE.md
+!SYSTEM_OVERVIEW.md
+
+# OS files
 .DS_Store
 Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
 
 # Logs
 *.log
 logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# Editor
+# Editor and IDE
+.vscode/
 .vscode/settings.json
 .idea/
+*.sublime-project
+*.sublime-workspace
+.editorconfig
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Build artifacts
+build/
+*.tsbuildinfo
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Cache directories
+.cache/
+.parcel-cache/
+.eslintcache
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.directory
+.Trash-*

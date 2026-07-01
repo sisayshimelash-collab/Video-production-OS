@@ -8,11 +8,13 @@ Video Production OS is an **automated AI-powered video generation system** that 
 Input: A plain text script (any topic: sports, history, science, technology, business, psychology, nature, etc.)
 Output: A fully rendered MP4 video with:
 - ✅ AI-generated voiceover narration (Microsoft Edge-TTS)
+- ✅ **6 specialized video production modes** (Documentary, Short, Podcast, Slideshow, Explainer, Timeline)
+- ✅ **Narrative intelligence** - analyzes script structure to inform visual decisions
 - ✅ Contextually relevant visuals (stock footage or AI-generated graphics)
 - ✅ Professional text overlays (statistics, quotes, timelines, comparisons)
 - ✅ Smooth transitions and Ken Burns effects
 - ✅ Background music synchronization
-- ✅ Full HD 1920×1080 output
+- ✅ **Multi-format output** - 16:9 landscape (1920×1080) or 9:16 vertical (1080×1920)
 
 ---
 
@@ -34,10 +36,11 @@ Output: A fully rendered MP4 video with:
 │  │              JOB PIPELINE (Sequential Stages)            │   │
 │  ├─────────────────────────────────────────────────────────┤   │
 │  │ 1. PARSING      → Script analysis & scene breakdown      │   │
+│  │ 1.5 NARRATIVE   → Analyze story arc & themes (NEW)       │   │
 │  │ 2. ENTITY       → Named entity detection (Gemini AI)     │   │
-│  │ 3. VOICE        → Text-to-speech generation (Edge-TTS)   │   │
+│  │ 3. VOICE        → Text-to-speech (mode-adaptive pacing)  │   │
 │  │ 4. ASSETS       → Visual resource fetching               │   │
-│  │ 5. RENDERING    → FFmpeg video compilation               │   │
+│  │ 5. RENDERING    → FFmpeg (mode-driven resolution/FX)     │   │
 │  └─────────────────────────────────────────────────────────┘   │
 │                                                                   │
 └───────────────────────────────────────────────────────────────────┘
@@ -56,23 +59,35 @@ Output: A fully rendered MP4 video with:
 
 ### **Step 1: Script Submission**
 - User submits plain text script via web interface
+- **User selects video mode** (Documentary, Short, Podcast, Slideshow, Explainer, Timeline)
+- User selects voice model (Andrew, Brian, Christopher)
 - System assigns unique job ID
 - Initial state: `CREATED`
 
 ### **Step 2: PARSING Stage**
-**Input:** Raw script text
+**Input:** Raw script text + selected video mode
 **Process:**
-1. Split script into individual scenes (by periods/sentences)
-2. Generate visual prompts for each scene using local heuristics
-3. Call **Gemini AI** (Google) for intelligent visual strategy:
+1. Load video mode configuration (aspect ratio, pacing, rendering settings)
+2. Split script into individual scenes (by periods/sentences)
+3. Generate visual prompts for each scene using local heuristics
+4. **[NEW] Analyze complete script narrative structure:**
+   - Identify narrative arc phases (introduction → rising → climax → falling → resolution)
+   - Extract main theme and sub-themes
+   - Detect recurring entities (people, places, events)
+   - Determine documentary tone and niche
+   - Calculate emotional intensity per scene
+   - Enrich each scene with narrative context metadata
+5. Call **Gemini AI** (Google) for intelligent visual strategy:
    - Analyze each scene's content and emotional tone
+   - **Uses narrative context to improve keyword quality**
    - Decide visual primitive type (stock video, stat card, quote, timeline, etc.)
    - Generate searchable keywords for stock asset providers
    - Extract structured data (numbers, quotes, dates, comparisons)
-4. Fallback: If Gemini unavailable, use local prompt generation
+6. Fallback: If Gemini unavailable, use local prompt generation
 
 **Output:** 
-- Array of scene objects with text, visual contracts, and component data
+- Array of scene objects with text, visual contracts, component data, and narrative context
+- Narrative metadata: theme, tone, niche, sub-themes, key entities
 - Typical script: 30-150 scenes
 
 ### **Step 3: ENTITY DETECTION Stage**
@@ -95,12 +110,18 @@ Output: A fully rendered MP4 video with:
 - Cached entity images for reuse
 
 ### **Step 4: GENERATING_VOICE Stage**
-**Input:** Scene texts
+**Input:** Scene texts + video mode configuration
 **Process:**
 1. Apply pacing punctuation enhancements (commas → pauses, colons → ellipsis)
 2. For each scene, call **Microsoft Edge-TTS** (free, no API key):
    - Voice model: User-selectable (Andrew, Brian, Christopher)
-   - Speech rate: -5% (configurable)
+   - **Speech rate: Base -5% × mode pacing multiplier**
+     - Documentary: 1.0× = normal (-5%)
+     - Short: 1.2× = 20% faster (-6%)
+     - Podcast: 0.9× = 10% slower (-4.5%)
+     - Slideshow: 0.95× = 5% slower (-4.75%)
+     - Explainer: 1.05× = 5% faster (-5.25%)
+     - Timeline: 0.95× = 5% slower (-4.75%)
    - Output: MP3 audio + VTT subtitle file (word-level timings)
 3. Extract actual audio duration using FFmpeg `ffprobe`
 4. Store audio files in job directory
@@ -159,54 +180,67 @@ Output: A fully rendered MP4 video with:
 - Or primitive markers for programmatic rendering
 
 ### **Step 6: RENDERING Stage**
-**Input:** Audio files + Asset files + Scene metadata
+**Input:** Audio files + Asset files + Scene metadata + **Video mode configuration**
 **Process:**
-1. **Primitive Rendering** (if scene uses stat_card, quote_card, etc.):
+1. **Load mode-specific rendering settings:**
+   - **Resolution:** Documentary 1920×1080 | Short 1080×1920 (vertical) | Others 1920×1080
+   - **FPS:** All modes use 30fps
+   - **Rendering preset:** fast/medium/slow (encoding speed vs file size)
+   - **CRF quality:** 20-26 (lower = better quality, 20=excellent, 26=acceptable)
+   - **Ken Burns max duration:** 0s (static) to 30s (slow cinematic)
+
+2. **Primitive Rendering** (if scene uses stat_card, quote_card, etc.):
    - Generate SVG with data
    - Rasterize SVG → PNG using `sharp` library
-   - Output: 3840×2160 PNG (2× resolution for zoom headroom)
+   - Output: 2× resolution for zoom headroom (e.g., 3840×2160 for 1920×1080)
 
-2. **Per-Scene Video Segment Creation**:
+3. **Per-Scene Video Segment Creation**:
    For each scene, create a video segment matching audio duration:
    
    **If Visual = Primitive (stat_card, quote_card, etc.):**
    ```
-   [Primitive PNG] → [Static or animated filter] → [Scene segment MP4]
+   [Primitive PNG] → [Mode-adaptive scale filter] → [Scene segment MP4]
    ```
    
    **If Visual = Image:**
    ```
-   [Downloaded image] → [Ken Burns zoompan effect] → [Scene segment MP4]
+   [Downloaded image] → [Mode-adaptive Ken Burns effect] → [Scene segment MP4]
    Duration = audio duration
-   Zoom: 1.0 → 1.3× over scene duration
+   Podcast mode: Static (no Ken Burns)
+   Short mode: 10s max = intense, fast zoom/pan
+   Slideshow mode: 15s max = gentle movement
+   Documentary mode: 30s max = slow cinematic
    ```
    
    **If Visual = Video:**
    ```
-   [Downloaded video] → [Trim/loop to match audio] → [Scene segment MP4]
+   [Downloaded video] → [Mode-adaptive scale + trim/loop] → [Scene segment MP4]
    If video shorter than audio → loop seamlessly
    ```
 
-3. **Text Overlay Rendering**:
+4. **Text Overlay Rendering**:
    - Parse scene text into words
    - Sync words with VTT timings from TTS
    - Render word-by-word using FFmpeg `drawtext` filter
    - Fade in/out animations for each word
    - Text sanitization (escape FFmpeg special characters)
 
-4. **Scene Assembly**:
-   - Visual layer (image/video/primitive)
+5. **Scene Assembly**:
+   - Visual layer (image/video/primitive) scaled to mode resolution
    - Text overlay layer (word-by-word with timings)
    - Audio layer (TTS voiceover)
    → Output: `scene_0.mp4`, `scene_1.mp4`, ...
 
-5. **Final Video Concatenation**:
+6. **Final Video Concatenation**:
    - Create FFmpeg concat demuxer file listing all scenes
    - Merge all scene segments into single video
    - Add fade transitions between scenes (if configured)
-   - Output: `final.mp4` (1920×1080, H.264, AAC audio)
+   - **Apply mode-specific encoding:**
+     - Preset: Short uses "fast" (40% quicker), Slideshow uses "slow" (best compression)
+     - CRF: Slideshow uses 20 (excellent), Podcast uses 26 (acceptable for static visuals)
+   - Output: `final.mp4` (mode resolution, H.264, AAC audio)
 
-6. **Export & Cleanup**:
+7. **Export & Cleanup**:
    - Copy final video to `exports/` directory
    - Keep job directory for debugging/resume
    - Update job state to `COMPLETE`
@@ -215,9 +249,12 @@ Output: A fully rendered MP4 video with:
 - `ffprobe`: Duration extraction
 - `ffmpeg`: Video manipulation, filters, encoding
 - Key filters: `scale`, `zoompan`, `drawtext`, `fade`, `concat`
+- **Mode-driven parameters:** Width, height, FPS, preset, CRF
 
 **Output:**
 - Final video: `exports/{jobId}_final.mp4`
+  - Documentary/Podcast/Slideshow/Explainer/Timeline: 1920×1080 (landscape)
+  - Short: 1080×1920 (vertical portrait)
 - Scene segments: `jobs/{jobId}/video/scene_*.mp4`
 
 ---
@@ -233,9 +270,12 @@ Output: A fully rendered MP4 video with:
 
 **Client Features:**
 - Script text input with character counter
+- **Video mode selector** (6 modes with descriptions and aspect ratios)
 - Voice model dropdown (Andrew, Brian, Christopher)
 - Real-time progress bar with stage indicators
-- Job status display (PARSING → VOICE → ASSETS → RENDERING → COMPLETE)
+- Job status display (PARSING → NARRATIVE → VOICE → ASSETS → RENDERING → COMPLETE)
+- **Narrative intelligence display** (theme, tone, niche, sub-themes, key entities)
+- **Scene-level narrative context** (phase badges, intensity indicators)
 - Video preview player
 - Download final video button
 - Error state handling
@@ -311,6 +351,76 @@ Output: A fully rendered MP4 video with:
 
 ---
 
+---
+
+## 🎯 **New Features (2026)**
+
+### **1. Narrative Intelligence Layer**
+
+The system now analyzes complete script structure before processing scenes, providing context-aware visual generation.
+
+**What It Does:**
+- Analyzes entire script to understand narrative arc (5 phases)
+- Identifies main theme, sub-themes, and emotional flow
+- Detects recurring entities (people, places, events)
+- Assigns each scene a narrative position and intensity
+- Enriches Gemini prompts with narrative context
+
+**Benefits:**
+- More coherent visual selection across the video
+- Better keyword quality for stock asset searches
+- Narrative progression visible in UI (phase badges)
+- Climax scenes get more dramatic visuals
+
+**UI Display:**
+- Purple "🧠 Narrative Intelligence" card in job status
+- Shows theme, tone, niche, sub-themes, key entities
+- Color-coded phase badges on scene cards
+- Intensity indicators (0.0 to 1.0)
+
+### **2. Video Mode System (6 Production Presets)**
+
+Users can select from 6 specialized video modes, each optimized for different platforms and content types.
+
+| Mode | Resolution | Aspect | Voice Speed | Ken Burns | Quality | Best For |
+|------|------------|--------|-------------|-----------|---------|----------|
+| **Documentary** | 1920×1080 | 16:9 | Normal | Moderate (30s) | Medium | YouTube docs |
+| **Short** | 1080×1920 | 9:16 | 20% faster | Intense (10s) | Fast encode | TikTok/Reels |
+| **Podcast** | 1920×1080 | 16:9 | 10% slower | None (static) | Lower quality | Audio-first |
+| **Slideshow** | 1920×1080 | 16:9 | 5% slower | Light (15s) | High quality | Photo essays |
+| **Explainer** | 1920×1080 | 16:9 | 5% faster | Light (20s) | Medium | Education |
+| **Timeline** | 1920×1080 | 16:9 | 5% slower | Moderate (25s) | Medium | History |
+
+**What Each Mode Controls:**
+
+1. **Aspect Ratio & Resolution**
+   - Short mode: Vertical 9:16 (1080×1920) for social media
+   - All others: Horizontal 16:9 (1920×1080)
+
+2. **Voice Pacing**
+   - Multiplier applied to edge-tts rate parameter
+   - Short: 1.2× (energetic, fast-paced)
+   - Podcast: 0.9× (deliberate, thoughtful)
+
+3. **Ken Burns Animation**
+   - Podcast: 0s = completely static (no distraction)
+   - Short: 10s = fast, intense movement
+   - Documentary: 30s = slow, cinematic pan/zoom
+
+4. **Rendering Quality (FFmpeg)**
+   - Preset: fast/medium/slow (encoding speed)
+   - CRF: 20-26 (quality level, lower=better)
+   - Slideshow: CRF 20 + slow preset = excellent quality
+   - Short: CRF 25 + fast preset = 40% quicker encoding
+
+**Configuration System:**
+- Mode settings defined in `modes.config.js`
+- New modes can be added without code changes
+- All rendering services read from configuration
+- No hardcoded values in pipeline
+
+---
+
 ## 🔑 **Key Design Decisions & Patterns**
 
 ### **1. Audio-First Architecture**
@@ -381,6 +491,24 @@ Output: A fully rendered MP4 video with:
 - Proper vertical centering including author attribution
 - Safe margins (200px from edges)
 - Result: Quotes up to 500 characters fit perfectly on screen
+
+### **9. Narrative-Aware Visual Generation**
+**Problem:** Scenes processed in isolation lack broader context
+**Solution:**
+- Analyze complete script first to understand narrative arc
+- Assign each scene a phase (introduction → climax → resolution)
+- Calculate emotional intensity per scene
+- Pass narrative context to Gemini for better keyword generation
+- Result: Climax scenes get more dramatic keywords, intro scenes are calmer
+
+### **10. Mode-Driven Rendering Pipeline**
+**Problem:** Single production style doesn't fit all content types
+**Solution:**
+- Configuration-based mode system (6 presets)
+- Each mode defines: resolution, pacing, quality, animation intensity
+- All rendering functions accept dynamic parameters (no hardcoded values)
+- Easy to add new modes by editing configuration only
+- Result: Vertical videos for TikTok, high-quality slideshows, static podcast visuals
 
 ---
 
@@ -517,7 +645,8 @@ video-production-os/
 │   │   │       ├── errorHandler.js
 │   │   │       └── requestLogger.js
 │   │   ├── config/
-│   │   │   └── index.js         # Environment config loader
+│   │   │   ├── index.js         # Environment config loader
+│   │   │   └── modes.config.js  # Video mode presets (NEW)
 │   │   ├── jobs/
 │   │   │   ├── job.manager.js   # Job state management
 │   │   │   └── pipeline.js      # Pipeline orchestrator
@@ -528,6 +657,8 @@ video-production-os/
 │   │       ├── entity/          # Entity detection & caching
 │   │       │   ├── entity-detector.service.js
 │   │       │   └── entity-cache.service.js
+│   │       ├── narrative/       # Narrative intelligence (NEW)
+│   │       │   └── narrative.service.js
 │   │       ├── parser/          # Script parsing & Gemini
 │   │       │   ├── parser.service.js
 │   │       │   ├── gemini.service.js
@@ -892,8 +1023,8 @@ This system is proprietary software. All rights reserved.
 
 For issues, questions, or feature requests:
 - Email: sisayshimelash@gmail.com
-- System Version: 1.0
-- Last Updated: June 2026
+- System Version: 2.0 (with Narrative Intelligence & Video Modes)
+- Last Updated: July 2026
 
 ---
 

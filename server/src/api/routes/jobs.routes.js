@@ -6,6 +6,7 @@ const fs = require('fs');
 const { ValidationError } = require('../../lib/errors');
 const jobManager = require('../../jobs/job.manager');
 const { runPipeline } = require('../../jobs/pipeline');
+const { isValidMode, getAvailableModes } = require('../../config/modes.config');
 
 const router = express.Router();
 
@@ -23,7 +24,7 @@ const ALLOWED_VOICES = [
  * POST /api/jobs
  * Create a new video generation job and start the pipeline.
  *
- * Body: { script: string, voiceModel?: string }
+ * Body: { script: string, voiceModel?: string, videoMode?: string }
  * Returns: Job object (status: CREATED)
  *
  * The pipeline runs asynchronously — the client should poll
@@ -31,7 +32,7 @@ const ALLOWED_VOICES = [
  */
 router.post('/', (req, res, next) => {
   try {
-    const { script, voiceModel } = req.body;
+    const { script, voiceModel, videoMode } = req.body;
 
     if (!script || typeof script !== 'string') {
       throw new ValidationError('Request body must include a "script" string field');
@@ -57,7 +58,18 @@ router.post('/', (req, res, next) => {
       );
     }
 
-    const job = jobManager.createJob(trimmed, resolvedVoice);
+    // Validate video mode — fall back to 'documentary' if not supplied
+    const resolvedMode = videoMode && typeof videoMode === 'string'
+      ? videoMode.trim()
+      : 'documentary';
+
+    if (!isValidMode(resolvedMode)) {
+      throw new ValidationError(
+        `Invalid videoMode "${resolvedMode}". Use GET /api/modes to see available modes.`
+      );
+    }
+
+    const job = jobManager.createJob(trimmed, resolvedVoice, resolvedMode);
 
     // Start pipeline in the background — do NOT await
     // The client polls for updates
@@ -82,6 +94,21 @@ router.get('/', (req, res, next) => {
   try {
     const jobs = jobManager.listJobs();
     res.json(jobs);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/jobs/modes
+ * Get list of available video modes with metadata.
+ * 
+ * Returns: Array of mode objects with id, label, description, aspectRatio
+ */
+router.get('/modes', (req, res, next) => {
+  try {
+    const modes = getAvailableModes();
+    res.json(modes);
   } catch (err) {
     next(err);
   }

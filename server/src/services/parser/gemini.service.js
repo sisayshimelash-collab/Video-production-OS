@@ -37,7 +37,7 @@ const GEMINI_MODEL_CHAIN = [
 
 // ─── Prompt builder ───────────────────────────────────────────────────────────
 
-function buildGeminiPrompt(fullScript, scenes) {
+function buildGeminiPrompt(fullScript, scenes, narrativeContext = null) {
   const sceneList = scenes
     .map((s, i) => `Scene ${i + 1}: ${s.text}`)
     .join("\n");
@@ -82,7 +82,37 @@ function buildGeminiPrompt(fullScript, scenes) {
     return "documentary / general content";
   }
   
-  const mainNiche = detectMainNiche(fullScript);
+  const mainNiche = narrativeContext?.themes?.niche || detectMainNiche(fullScript);
+  
+  // Build narrative context section if available
+  let narrativeSection = '';
+  if (narrativeContext && narrativeContext.themes) {
+    const { mainTheme, documentaryTone, recurringEntities } = narrativeContext.themes;
+    narrativeSection = `
+🧠 NARRATIVE INTELLIGENCE CONTEXT (Use this to enhance your decisions):
+────────────────────────────────────────────────────────────────
+- Main Theme: ${mainTheme}
+- Documentary Tone: ${documentaryTone} (maintain this tone across all scenes)
+- Recurring Entities: ${recurringEntities.join(', ') || 'None detected'}
+- Content Niche: ${mainNiche}
+
+SCENE IMPORTANCE GUIDANCE:
+${narrativeContext.structure ? scenes.map((s, i) => {
+  const structure = narrativeContext.structure[i];
+  const emotion = narrativeContext.emotionalFlow[i];
+  return `Scene ${i+1}: ${structure.narrativePhase} (intensity: ${emotion.emotionalIntensity.toFixed(2)}, position: ${structure.narrativePosition.toFixed(2)})`;
+}).join('\n') : 'Not available'}
+
+INSTRUCTIONS FOR USING NARRATIVE CONTEXT:
+- Climax scenes (position 0.4-0.65): Use more dramatic visuals, prefer stat_card for key moments
+- High intensity scenes (>0.7): Prefer stock VIDEO over static images
+- Introduction/resolution: Use calmer, scene-setting visuals
+- Match ${documentaryTone} consistently across ALL searchKeywords
+- For recurring entities, use entity names in context but NOT in searchKeywords
+────────────────────────────────────────────────────────────────
+
+`;
+  }
   
   return `You are a universal documentary visualization engine for a YouTube production system.
 Your system works across ALL content niches: history, science, technology, business, psychology, sports, nature, art, motivation, and more.
@@ -99,6 +129,7 @@ For each scene, you must generate searchKeywords that:
 BAD KEYWORDS = NO VISUALS FOUND = SCENE FALLS BACK TO QUOTE CARD
 Your searchKeywords determine whether the video has compelling visuals or boring text cards.
 
+${narrativeSection}
 ═══════════════════════════════════════════════════════════════
 CONTEXT ANALYSIS (Read First)
 ═══════════════════════════════════════════════════════════════
@@ -1014,9 +1045,10 @@ function detectLocalStat(scene, existingContract) {
  * @param {Scene[]}  scenes
  * @param {string}   apiKey
  * @param {Object}   log
+ * @param {Object}   narrativeContext - Optional narrative analysis context
  * @returns {Promise<Scene[]>}
  */
-async function enrichScenesWithGemini(fullScript, scenes, apiKey, log) {
+async function enrichScenesWithGemini(fullScript, scenes, apiKey, log, narrativeContext = null) {
   // Always attach a default contract first — guarantees pipeline never breaks
   const withDefaults = scenes.map((scene) => ({
     ...scene,
@@ -1066,8 +1098,8 @@ async function enrichScenesWithGemini(fullScript, scenes, apiKey, log) {
         `Processing chunk ${chunkIndex}/${totalChunks} (scenes ${offset + 1}–${offset + chunk.length})`
       );
 
-      const prompt = buildGeminiPrompt(fullScript, chunk);
-      log.debug({ promptLength: prompt.length, chunkIndex }, "Calling Gemini for chunk");
+      const prompt = buildGeminiPrompt(fullScript, chunk, narrativeContext);
+      log.debug({ promptLength: prompt.length, chunkIndex, hasNarrativeContext: !!narrativeContext }, "Calling Gemini for chunk");
 
       const responseText = await callGeminiChunk(ai, prompt, chunk.length, log);
       log.debug({ responseLength: responseText?.length, chunkIndex }, "Gemini chunk response received");

@@ -43,6 +43,13 @@ export function SceneContractCard({ scene }) {
             </span>
           )}
 
+          {/* Narrative phase indicator */}
+          {scene.narrativeContext?.phase && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium border ${getPhaseStyle(scene.narrativeContext.phase)}`}>
+              {scene.narrativeContext.phase.replace(/_/g, ' ')}
+            </span>
+          )}
+
           {/* Keywords */}
           <span className="text-[11px] text-zinc-400 truncate flex-1 mx-1">
             {keywords}
@@ -91,6 +98,29 @@ export function SceneContractCard({ scene }) {
             </div>
           )}
 
+          {/* Narrative context display */}
+          {scene.narrativeContext && (
+            <div className="bg-purple-50 border border-purple-100 rounded p-2 space-y-1">
+              <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wider">
+                🧠 Narrative Context
+              </p>
+              <div className="grid grid-cols-3 gap-2 text-[10px]">
+                <div>
+                  <span className="text-purple-500 font-medium">Phase:</span>{' '}
+                  <span className="text-purple-700">{scene.narrativeContext.phase?.replace(/_/g, ' ')}</span>
+                </div>
+                <div>
+                  <span className="text-purple-500 font-medium">Position:</span>{' '}
+                  <span className="text-purple-700">{(scene.narrativeContext.position * 100).toFixed(0)}%</span>
+                </div>
+                <div>
+                  <span className="text-purple-500 font-medium">Intensity:</span>{' '}
+                  <span className="text-purple-700">{(scene.narrativeContext.emotionalIntensity * 100).toFixed(0)}%</span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Contract data grid */}
           <div className="grid grid-cols-2 gap-2">
             <ContractField label="Primitive" value={primitive} />
@@ -128,4 +158,15 @@ function ContractField({ label, value, highlight }) {
       </p>
     </div>
   )
+}
+
+function getPhaseStyle(phase) {
+  const styles = {
+    'introduction': 'bg-blue-50 text-blue-600 border-blue-200',
+    'rising_action': 'bg-amber-50 text-amber-600 border-amber-200',
+    'climax': 'bg-red-50 text-red-600 border-red-200',
+    'falling_action': 'bg-orange-50 text-orange-600 border-orange-200',
+    'resolution': 'bg-green-50 text-green-600 border-green-200'
+  }
+  return styles[phase] || 'bg-zinc-50 text-zinc-600 border-zinc-200'
 }

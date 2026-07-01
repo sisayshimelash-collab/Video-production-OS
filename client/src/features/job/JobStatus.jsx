@@ -40,6 +40,12 @@ export function JobStatus({ job, error }) {
         <div className="flex items-center gap-3">
           <span className="text-sm font-mono text-zinc-400">{job.id.slice(0, 8)}…</span>
           <StatusBadge status={job.status} />
+          {/* Video mode badge */}
+          {job.videoMode && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+              {job.videoMode}
+            </span>
+          )}
         </div>
         {job.scenes.length > 0 && (
           <span className="text-xs text-zinc-400">
@@ -88,7 +94,79 @@ export function JobStatus({ job, error }) {
         <div className="space-y-1.5">
           <ProgressBar percent={job.progress?.percent || 0} />
           {job.progress?.message && (
-            <p className="text-xs text-zinc-400">{job.progress.message}</p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs text-zinc-400">{job.progress.message}</p>
+              {/* Narrative analysis indicator */}
+              {job.progress.message?.includes('narrative') && (
+                <span className="text-xs text-purple-500">🧠</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Narrative Context Display (after analysis completes) */}
+      {job.narrativeContext && job.status !== 'CREATED' && (
+        <div className="p-3 bg-purple-50 border border-purple-100 rounded-lg space-y-2">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="text-xs font-semibold text-purple-700">🧠 Narrative Intelligence</span>
+          </div>
+          
+          {/* Main Theme */}
+          {job.narrativeContext.mainTheme && (
+            <div className="space-y-0.5">
+              <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wide">Theme</p>
+              <p className="text-xs text-purple-800">{job.narrativeContext.mainTheme}</p>
+            </div>
+          )}
+          
+          {/* Metadata row: Tone & Niche */}
+          <div className="flex gap-4 flex-wrap">
+            {job.narrativeContext.documentaryTone && (
+              <div className="space-y-0.5">
+                <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wide">Tone</p>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
+                  {job.narrativeContext.documentaryTone.replace(/_/g, ' ')}
+                </span>
+              </div>
+            )}
+            
+            {job.narrativeContext.niche && (
+              <div className="space-y-0.5">
+                <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wide">Niche</p>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
+                  {job.narrativeContext.niche}
+                </span>
+              </div>
+            )}
+          </div>
+          
+          {/* Sub-themes */}
+          {job.narrativeContext.subThemes && job.narrativeContext.subThemes.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wide">Sub-themes</p>
+              <div className="flex gap-1.5 flex-wrap">
+                {job.narrativeContext.subThemes.map((theme, i) => (
+                  <span key={i} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-purple-100 text-purple-600">
+                    {theme}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          
+          {/* Recurring Entities */}
+          {job.narrativeContext.recurringEntities && job.narrativeContext.recurringEntities.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] font-medium text-purple-600 uppercase tracking-wide">Key Entities</p>
+              <div className="flex gap-1.5 flex-wrap">
+                {job.narrativeContext.recurringEntities.map((entity, i) => (
+                  <span key={i} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-purple-50 text-purple-700 border border-purple-200">
+                    {entity}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

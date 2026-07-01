@@ -64,9 +64,10 @@ function persistJob(job) {
  *
  * @param {string}      script     - The raw script text
  * @param {string|null} voiceModel - edge-tts voice ID (null = use .env default)
+ * @param {string}      videoMode  - Video mode ID (documentary, short, podcast, etc.)
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null) {
+function createJob(script, voiceModel = null, videoMode = 'documentary') {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -77,6 +78,7 @@ function createJob(script, voiceModel = null) {
     updatedAt: now,
     script,
     voiceModel,   // stored so pipeline can read it without re-parsing the request
+    videoMode,    // stored so pipeline can apply mode-specific settings
     scenes: [],
     outputPath: null,
     thumbnailPath: null,
@@ -91,7 +93,7 @@ function createJob(script, voiceModel = null) {
   ensureJobDirs(id);
   persistJob(job);
 
-  logger.info({ jobId: id }, 'Job created');
+  logger.info({ jobId: id, videoMode }, 'Job created');
   return job;
 }
 

@@ -288,6 +288,7 @@ function sleep(ms) {
  * @param {string} destPath    - Output audio file path (.mp3)
  * @param {Object} [options]
  * @param {string} [options.voiceModel]  - Override the .env default voice
+ * @param {Object} [options.modeConfig]  - Video mode configuration for voice pacing
  * @returns {Promise<TtsResult>}
  */
 async function generateAudio(text, destPath, options = {}) {
@@ -299,8 +300,33 @@ async function generateAudio(text, destPath, options = {}) {
     ? options.voiceModel.trim()
     : config.tts.edgeTts.voice;
 
-  // ── Rate from config (tone variation disabled) ───────────────────────────
-  const rate = config.tts.edgeTts.rate;
+  // ── Rate calculation with mode config pacing multiplier ──────────────────
+  // Base rate from config (e.g., "-5%")
+  let baseRate = config.tts.edgeTts.rate;
+  
+  // Apply mode-specific pacing multiplier if available
+  if (options.modeConfig?.voice?.pacingMultiplier) {
+    const multiplier = options.modeConfig.voice.pacingMultiplier;
+    
+    // Parse the rate percentage (e.g., "-5%" → -5)
+    const rateMatch = baseRate.match(/^([+-]?\d+(?:\.\d+)?)%?$/);
+    if (rateMatch) {
+      const baseRateValue = parseFloat(rateMatch[1]);
+      
+      // Apply multiplier:
+      // multiplier < 1.0 = slower (reduce rate further)
+      // multiplier > 1.0 = faster (increase rate)
+      // multiplier = 1.0 = no change
+      //
+      // For negative base rates (slower), we adjust proportionally:
+      // e.g., -5% with 0.8 multiplier → -11% (even slower)
+      // e.g., -5% with 1.2 multiplier → +1% (faster, approaching normal)
+      const adjustedRate = baseRateValue + (baseRateValue * (1 - multiplier));
+      baseRate = `${adjustedRate >= 0 ? '+' : ''}${Math.round(adjustedRate)}%`;
+    }
+  }
+  
+  const rate = baseRate;
 
   // ── Pacing sanitization ──────────────────────────────────────────────────
   const pacedText = applyPacingPunctuation(text);

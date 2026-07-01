@@ -108,27 +108,46 @@ function deleteRecursive(dirPath) {
 
 function emptyDirectory(dirPath) {
   try {
-    if (fs.existsSync(dirPath)) {
-      const files = fs.readdirSync(dirPath);
-      let count = 0;
-      
-      for (const file of files) {
-        const curPath = path.join(dirPath, file);
-        if (fs.lstatSync(curPath).isDirectory()) {
-          deleteRecursive(curPath);
-          count++;
-        } else {
-          fs.unlinkSync(curPath);
-          count++;
-        }
-      }
-      
-      return count;
+    // Create directory if it doesn't exist
+    if (!fs.existsSync(dirPath)) {
+      fs.mkdirSync(dirPath, { recursive: true });
+      log(`Created directory: ${dirPath}`, 'blue');
+      return 0;
     }
+    
+    const files = fs.readdirSync(dirPath);
+    let count = 0;
+    
+    for (const file of files) {
+      const curPath = path.join(dirPath, file);
+      if (fs.lstatSync(curPath).isDirectory()) {
+        deleteRecursive(curPath);
+        count++;
+      } else {
+        fs.unlinkSync(curPath);
+        count++;
+      }
+    }
+    
+    return count;
   } catch (err) {
     log(`Error emptying ${dirPath}: ${err.message}`, 'red');
   }
   return 0;
+}
+
+function ensureDirectoryExists(dirPath) {
+  try {
+    if (!fs.existsSync(dirPath)) {
+      fs.mkdirSync(dirPath, { recursive: true });
+      log(`Created directory: ${dirPath}`, 'blue');
+      return true;
+    }
+    return false;
+  } catch (err) {
+    log(`Error creating directory ${dirPath}: ${err.message}`, 'red');
+    return false;
+  }
 }
 
 function showHelp() {
@@ -361,6 +380,15 @@ async function cleanup(options = {}) {
   }
   
   log(`\n${colors.green}${colors.bold}✓ Cleanup complete!${colors.reset}\n`);
+  
+  // Ensure all directories exist
+  log(`${colors.bold}Ensuring storage directories exist...${colors.reset}`);
+  ensureDirectoryExists(storage.jobs);
+  ensureDirectoryExists(storage.cacheTts);
+  ensureDirectoryExists(storage.cacheAssets);
+  ensureDirectoryExists(storage.exports);
+  log('');
+  
   showStatus();
 }
 

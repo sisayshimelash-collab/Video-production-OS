@@ -1,3 +1,35 @@
+# Environment variables (NEVER COMMIT API KEYS!)
 .env
-node_modules
-dist
+.env.local
+.env.production
+.env.*.local
+
+# Dependencies
+node_modules/
+dist/
+
+# Storage (generated content)
+storage/
+storage/**/*
+
+# Generated files
+*.mp4
+*.mp3
+*.wav
+*.jpg
+*.jpeg
+*.png
+*.gif
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
