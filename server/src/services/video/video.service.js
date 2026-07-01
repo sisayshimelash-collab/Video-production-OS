@@ -1,0 +1,1129 @@
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const config = require("../../config");
+const { RenderError } = require("../../lib/errors");
+const { runFFmpeg } = require("./ffmpeg.helper");
+const { renderPrimitive } = require("./primitive.renderer");
+
+/**
+ * Video Compiler — AUDIO-FIRST ARCHITECTURE
+ *
+ * Produces a finished MP4 from a populated SceneManifest with pre-generated audio.
+ *
+ * ── Audio-First Timing Strategy ────────────────────────────────────────────────
+ *
+ * PHASE 1: Audio Generation (upstream, before this service)
+ *   - TTS generates all scene audio files first
+ *   - Actual duration is extracted from each audio file using ffprobe
+ *   - scene.actualDuration contains the real audio length in seconds
+ *
+ * PHASE 2: Silent Video Rendering (this service, renderVideo function)
+ *   - Each scene renders as SILENT video only, using scene.actualDuration
+ *   - No audio stream in individual clips — video frames only
+ *   - Duration is exact: video has exactly actualDuration seconds of frames
+ *   - Animation timings (drawtext enable between(t,X,Y)) calculated from actualDuration
+ *
+ * PHASE 3: Final Assembly (assembleFinalVideo function)
+ *   - Concat all silent video clips using concat demuxer (copy codec, no re-encode)
+ *   - Concat all audio files separately
+ *   - Map the master audio track onto the silent video timeline
+ *   - Output: perfectly synced video where animations align with speech
+ *
+ * ── Why this works ─────────────────────────────────────────────────────────────
+ *
+ * Before (Audio + Video per clip):
+ *   - Each clip had both audio and video
+ *   - Duration mismatches caused sync drift at concat boundaries
+ *   - Complex filter_complex needed to reset timestamps
+ *
+ * After (Audio-First):
+ *   - Silent video clips have exact frame counts: actualDuration × fps
+ *   - Audio is the master timeline
+ *   - Simple concat demuxer works because there's no audio to desync
+ *   - Final mux is 1:1 frame-to-sample alignment
+ */
+
+const OUTPUT_WIDTH = 1920;
+const OUTPUT_HEIGHT = 1080;
+const OUTPUT_FPS = 30;
+
+function buildScaleFilter() {
+  return (
+    `scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=decrease,` +
+    `pad=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:(ow-iw)/2:(oh-ih)/2:black`
+  );
+}
+
+// ─── FFmpeg text sanitizer ────────────────────────────────────────────────────
+
+/**
+ * Sanitizes a string for safe use as a drawtext `text=` value in an
+ * FFmpeg filter_complex string.
+ *
+ * FFmpeg's libavfilter drawtext parser treats these characters specially
+ * and will cause a non-zero exit (crashing the render) if they appear
+ * unescaped in the text value:
+ *
+ *   '  :  ,  \  [  ]  (  )  =  %  {  }  #  @  !  &  |  "  ;  <  >  `  ^  ~
+ *
+ * Strategy: strip the entire character rather than escape it, since our
+ * text is already short display labels — losing a punctuation mark is
+ * far better than crashing the whole 131-scene render at scene 74.
+ *
+ * @param {string} text        - Raw label / suffix / quote text
+ * @param {number} [maxLen=40] - Maximum characters to keep
+ * @returns {string}
+ */
+function sanitizeForFFmpeg(text, maxLen = 40) {
+  return String(text)
+    .substring(0, maxLen)
+    // Remove every character that FFmpeg's filter parser treats as special
+    .replace(/['"\\:,\[\]()\=\%\{\}#@!&|;<>`^~]/g, ' ')
+    // Collapse runs of spaces produced by the above
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+
+// ─── Audio duration extraction ────────────────────────────────────────────────
+
+/**
+ * Extracts the precise duration of an audio file using ffprobe.
+ * This is the source of truth for all video rendering.
+ *
+ * @param {string} audioPath - Path to audio file
+ * @param {Object} log - Logger instance
+ * @returns {Promise<number>} Duration in seconds (float)
+ */
+async function getAudioDuration(audioPath, log) {
+  const { spawn } = require("child_process");
+  
+  return new Promise((resolve, reject) => {
+    const ffprobe = spawn("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      audioPath
+    ]);
+
+    let output = "";
+    ffprobe.stdout.on("data", (data) => {
+      output += data.toString();
+    });
+
+    ffprobe.on("close", (code) => {
+      if (code !== 0) {
+        reject(new RenderError(`ffprobe failed to read audio duration: ${audioPath}`));
+      } else {
+        const duration = parseFloat(output.trim());
+        if (isNaN(duration) || duration <= 0) {
+          reject(new RenderError(`Invalid audio duration from ffprobe: ${output}`));
+        } else {
+          resolve(duration);
+        }
+      }
+    });
+  });
+}
+
+// ─── Ken Burns effect ─────────────────────────────────────────────────────────
+
+/**
+ * Four motion presets for the Ken Burns effect.
+ * Assigned by scene index so consecutive scenes always use different motions.
+ *
+ * zoompan filter parameters:
+ * z — zoom expression evaluated per frame
+ * x — horizontal position of the crop window
+ * y — vertical position of the crop window
+ * d — duration in frames
+ * s — output size
+ *
+ * Starting zoom for pan presets is 1.2 — 20% zoomed in gives room to pan
+ * without hitting the image edge.
+ *
+ * NOTE: zoompan is CPU-intensive. For clips over 30s we fall back to
+ * static renderImageClip to prevent excessive render times.
+ */
+const KEN_BURNS_PRESETS = [
+  {
+    name: "zoom_in",
+    // Slowly push into the centre of the image
+    z: "min(zoom+0.0008,1.5)",
+    x: "iw/2-(iw/zoom/2)",
+    y: "ih/2-(ih/zoom/2)",
+  },
+  {
+    name: "zoom_out",
+    // Start zoomed in and slowly pull back
+    z: "if(eq(on,1),1.4,max(zoom-0.0008,1.0))",
+    x: "iw/2-(iw/zoom/2)",
+    y: "ih/2-(ih/zoom/2)",
+  },
+  {
+    name: "pan_right",
+    // Pan slowly from left to right at constant zoom
+    z: "1.2",
+    x: "min(iw-(iw/zoom),x+1.2)",
+    y: "ih/2-(ih/zoom/2)",
+  },
+  {
+    name: "pan_left",
+    // Pan slowly from right to left at constant zoom
+    z: "1.2",
+    x: "max(0,if(eq(on,1),iw-(iw/zoom),x-1.2))",
+    y: "ih/2-(ih/zoom/2)",
+  },
+];
+
+// zoompan max duration — beyond this, static image is used (performance)
+const KB_MAX_DURATION_SECONDS = 30;
+
+/**
+ * Builds the zoompan + scale filter string for a given preset and duration.
+ *
+ * @param {Object} preset       - One of KEN_BURNS_PRESETS
+ * @param {number} durationSecs - Clip duration in seconds
+ * @returns {string}            - FFmpeg -vf filter string
+ */
+function buildKenBurnsFilter(preset, durationSecs) {
+  const frames = Math.ceil(durationSecs * OUTPUT_FPS);
+
+  // zoompan operates at the SOURCE image resolution.
+  // We then pipe through scale+pad to reach 1920×1080.
+  const zoompan =
+    `zoompan=z='${preset.z}':x='${preset.x}':y='${preset.y}'` +
+    `:d=${frames}:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:fps=${OUTPUT_FPS}`;
+
+  // fps filter after zoompan ensures exactly OUTPUT_FPS throughout
+  // format ensures pixel format is compatible with libx264
+  return `${zoompan},fps=${OUTPUT_FPS},format=yuv420p`;
+}
+
+/**
+ * Renders a still image with a Ken Burns (slow zoom/pan) effect as SILENT video.
+ * Used for image_pan strategy scenes — historical photographs, archival images.
+ *
+ * Falls back to static renderImageClip for very long clips.
+ *
+ * @param {string} imagePath
+ * @param {number} videoDuration - Exact duration in seconds (from audio)
+ * @param {string} clipPath
+ * @param {number} sceneIndex - used to pick motion preset deterministically
+ * @param {Object} log
+ */
+async function renderKenBurnsClip(
+  imagePath,
+  videoDuration,
+  clipPath,
+  sceneIndex,
+  log,
+) {
+  // Performance guard — zoompan is O(frames) CPU cost
+  if (videoDuration > KB_MAX_DURATION_SECONDS) {
+    log.info(
+      { sceneIndex, videoDuration, limit: KB_MAX_DURATION_SECONDS },
+      "Clip too long for Ken Burns — using static image",
+    );
+    return renderImageClip(imagePath, videoDuration, clipPath, log);
+  }
+
+  const preset = KEN_BURNS_PRESETS[sceneIndex % KEN_BURNS_PRESETS.length];
+  const vf = buildKenBurnsFilter(preset, videoDuration);
+
+  log.info(
+    { sceneIndex, preset: preset.name, videoDuration },
+    "Rendering Ken Burns clip (silent)",
+  );
+
+  // SILENT VIDEO ONLY — no audio input, no audio codec
+  const args = [
+    "-y",
+    "-loop",
+    "1",
+    "-i",
+    imagePath,
+    "-t",
+    String(videoDuration),
+    "-an", // NO AUDIO STREAM
+    "-c:v",
+    "libx264",
+    "-r",
+    String(OUTPUT_FPS),
+    "-vf",
+    vf,
+    "-pix_fmt",
+    "yuv420p",
+    clipPath,
+  ];
+
+  await runFFmpeg(args, log);
+  log.info({ sceneIndex, preset: preset.name }, "Ken Burns clip rendered (silent)");
+}
+
+// ─── Static image clip ────────────────────────────────────────────────────────
+
+/**
+ * Renders a static image as SILENT video with exact duration.
+ *
+ * @param {string} imagePath
+ * @param {number} videoDuration - Exact duration in seconds
+ * @param {string} clipPath
+ * @param {Object} log
+ */
+async function renderImageClip(
+  imagePath,
+  videoDuration,
+  clipPath,
+  log,
+) {
+  const args = [
+    "-y",
+    "-loop",
+    "1",
+    "-i",
+    imagePath,
+    "-t",
+    String(videoDuration),
+    "-an", // NO AUDIO STREAM
+    "-c:v",
+    "libx264",
+    "-tune",
+    "stillimage",
+    "-r",
+    String(OUTPUT_FPS),
+    "-pix_fmt",
+    "yuv420p",
+    "-vf",
+    buildScaleFilter(),
+    clipPath,
+  ];
+  await runFFmpeg(args, log);
+}
+
+// ─── Video clip ───────────────────────────────────────────────────────────────
+
+/**
+ * Renders stock footage as SILENT video with exact duration.
+ * Loops the video if it's shorter than required duration.
+ *
+ * @param {string} videoPath
+ * @param {number} stockDuration - Duration of the stock footage file
+ * @param {number} targetDuration - Target duration (from audio)
+ * @param {string} clipPath
+ * @param {Object} log
+ */
+async function renderVideoClip(
+  videoPath,
+  stockDuration,
+  targetDuration,
+  clipPath,
+  log,
+) {
+  const needsLoop = stockDuration < targetDuration;
+
+  if (needsLoop) {
+    log.info(
+      { stockDuration, targetDuration, gap: targetDuration - stockDuration },
+      "Stock video shorter than target — looping",
+    );
+  }
+
+  const args = [
+    "-y",
+    ...(needsLoop ? ["-stream_loop", "-1"] : []),
+    "-i",
+    videoPath,
+    "-t",
+    String(targetDuration),
+    "-an", // NO AUDIO STREAM
+    "-map",
+    "0:v:0",
+    "-c:v",
+    "libx264",
+    "-r",
+    String(OUTPUT_FPS),
+    "-pix_fmt",
+    "yuv420p",
+    "-vf",
+    buildScaleFilter(),
+    clipPath,
+  ];
+  await runFFmpeg(args, log);
+}
+
+// ─── Cinematic Animated Primitives ───────────────────────────────────────────
+
+/**
+ * Renders an animated stat card with counter effect as SILENT video.
+ *
+ * Animations:
+ * - Clear background video or solid color with dark transparent overlay
+ * - Number appears and counts when mentioned in speech (around 35% of scene duration)
+ * - Glow effect with pulsing
+ * - Numbers disappear after a few seconds
+ *
+ * @param {Object} componentData - {label, value, suffix}
+ * @param {number} videoDuration - Exact duration from audio
+ * @param {string} clipPath - Output path for silent video
+ * @param {string|null} backgroundVideoPath - Optional background video
+ * @param {Object} log
+ */
+async function renderAnimatedStatCard(
+  componentData,
+  videoDuration,
+  clipPath,
+  backgroundVideoPath,
+  log,
+) {
+  const { label = "STAT", value = 0, suffix = "" } = componentData;
+
+  const cleanLabel  = sanitizeForFFmpeg(label, 30);
+  const cleanSuffix = sanitizeForFFmpeg(suffix, 20);
+
+  const targetValue = Number(value);
+  const duration = videoDuration;
+  const fps = OUTPUT_FPS;
+
+  // Timing: Numbers appear at 35% into scene for 3.5 seconds  
+  const appearTime = Math.round(duration * 0.35 * 10) / 10;
+  const disappearTime = Math.round((duration * 0.35 + 3.5) * 10) / 10;
+  
+  // Counter expression
+  const counterExpr = `floor(${targetValue}*min(1\\,pow(max(0\\,t-${appearTime})/2\\,0.6)))`;
+
+  let filterComplex;
+  let inputArgs;
+
+  if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
+    // With background video: crystal clear with light overlay
+    inputArgs = [
+      "-y",
+      "-stream_loop", "-1",
+      "-i", backgroundVideoPath,
+    ];
+
+    filterComplex = 
+      `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];` +
+      `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
+      `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
+  } else {
+    // Fallback: solid black background
+    inputArgs = [
+      "-y",
+      "-f", "lavfi",
+      "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`,
+    ];
+
+    filterComplex = 
+      `[0:v]` +
+      `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `[v]`;
+  }
+
+  const args = [
+    ...inputArgs,
+    "-t", String(duration),
+    "-filter_complex", filterComplex,
+    "-map", "[v]",
+    "-an", // NO AUDIO - silent video only
+    "-c:v", "libx264",
+    "-preset", "medium",
+    "-crf", "23",
+    "-r", String(fps),
+    "-pix_fmt", "yuv420p",
+    clipPath,
+  ];
+
+  await runFFmpeg(args, log);
+}
+
+/**
+ * Renders an animated timeline as SILENT video.
+ * 
+ * Animations:
+ * - Clear background video or solid color with minimal overlay
+ * - Timeline appears when year is mentioned in speech
+ * - Year, event, and detail text with timed visibility
+ *
+ * @param {Object} componentData - {year, event, detail}
+ * @param {number} videoDuration - Exact duration from audio
+ * @param {string} clipPath
+ * @param {string|null} backgroundVideoPath
+ * @param {Object} log
+ */
+async function renderAnimatedTimeline(
+  componentData,
+  videoDuration,
+  clipPath,
+  backgroundVideoPath,
+  log,
+) {
+  const { year = "2024", event = "EVENT", detail = "" } = componentData;
+
+  const cleanYear   = sanitizeForFFmpeg(year, 10);
+  const cleanEvent  = sanitizeForFFmpeg(event, 40);
+  const cleanDetail = sanitizeForFFmpeg(detail, 60);
+
+  const duration = videoDuration;
+  const fps = OUTPUT_FPS;
+  const lineWidth = Math.floor(OUTPUT_WIDTH - 320);
+
+  // Timeline appears at 25% into scene for 4 seconds
+  const appearTime = Math.round(duration * 0.25 * 10) / 10;
+  const disappearTime = Math.round((duration * 0.25 + 4.0) * 10) / 10;
+
+  let filterComplex;
+  let inputArgs;
+
+  if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
+    inputArgs = [
+      "-y",
+      "-stream_loop", "-1",
+      "-i", backgroundVideoPath,
+    ];
+
+    filterComplex =
+      `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];` +
+      `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
+      `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252@0.8:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
+  } else {
+    inputArgs = [
+      "-y",
+      "-f", "lavfi",
+      "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`,
+    ];
+
+    filterComplex =
+      `[0:v]` +
+      `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `[v]`;
+  }
+
+  const args = [
+    ...inputArgs,
+    "-t", String(duration),
+    "-filter_complex", filterComplex,
+    "-map", "[v]",
+    "-an", // NO AUDIO
+    "-c:v", "libx264",
+    "-preset", "medium",
+    "-crf", "23",
+    "-r", String(fps),
+    "-pix_fmt", "yuv420p",
+    clipPath,
+  ];
+
+  await runFFmpeg(args, log);
+}
+
+/**
+ * Renders an animated comparison chart as SILENT video.
+ * 
+ * Animations:
+ * - Clear background video with minimal dark overlay
+ * - Bars appear and counters animate when mentioned in speech
+ *
+ * @param {Object} componentData - {title, metricLabel, entities}
+ * @param {number} videoDuration - Exact duration from audio
+ * @param {string} clipPath
+ * @param {string|null} backgroundVideoPath
+ * @param {Object} log
+ */
+async function renderAnimatedChart(
+  componentData,
+  videoDuration,
+  clipPath,
+  backgroundVideoPath,
+  log,
+) {
+  const { title = "COMPARISON", metricLabel = "", entities = [] } = componentData;
+
+  const cleanTitle = sanitizeForFFmpeg(title, 40);
+
+  const duration = videoDuration;
+  const fps = OUTPUT_FPS;
+
+  const safeEntities = entities.slice(0, 4);
+  const maxValue = Math.max(...safeEntities.map((e) => Number(e.value) || 0), 1);
+
+  const BAR_COLORS = ["0xf59e0b", "0x3b82f6", "0x10b981", "0xef4444"];
+  const BAR_HEIGHT = 80;
+  const BAR_GAP = 60;
+  const BAR_AREA_LEFT = 320;
+  const BAR_AREA_WIDTH = OUTPUT_WIDTH - 160 - BAR_AREA_LEFT;
+
+  const startY = (OUTPUT_HEIGHT - safeEntities.length * (BAR_HEIGHT + BAR_GAP)) / 2 + 80;
+
+  // Chart appears at 40% into scene for 4 seconds
+  const appearTime = Math.round(duration * 0.4 * 10) / 10;
+  const disappearTime = Math.round((duration * 0.4 + 4.0) * 10) / 10;
+
+  let inputArgs;
+  let filterStart;
+
+  if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
+    inputArgs = ["-y", "-stream_loop", "-1", "-i", backgroundVideoPath];
+    filterStart = `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,`;
+  } else {
+    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`];
+    filterStart = `[0:v]`;
+  }
+
+  // Build filter chain with timed animations
+  let filterComplex = `${filterStart}drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanTitle}:fontcolor=0xffffff:fontsize=48:x=(w-text_w)/2:y=100:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+
+  // Add bars with counters
+  safeEntities.forEach((entity, i) => {
+    const barY = startY + i * (BAR_HEIGHT + BAR_GAP);
+    const targetWidth = Math.round((Number(entity.value) / maxValue) * BAR_AREA_WIDTH);
+    const color = entity.color
+      ? `0x${entity.color.replace("#", "")}`
+      : BAR_COLORS[i % BAR_COLORS.length];
+
+    // Escape and truncate entity name for FFmpeg
+    const cleanName = sanitizeForFFmpeg(entity.name, 30);
+      
+    const entityValue = Number(entity.value);
+
+    // Animated counter for this bar's value
+    const valueCounter = `floor(${entityValue}*min(1\\,pow(max(0\\,t-${appearTime})/2\\,0.6)))`;
+
+    // Background track with visibility
+    filterComplex += `,drawbox=x=${BAR_AREA_LEFT}:y=${barY}:w=${BAR_AREA_WIDTH}:h=${BAR_HEIGHT}:color=0x262626@0.7:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+
+    // Bar with visibility
+    filterComplex += `,drawbox=x=${BAR_AREA_LEFT}:y=${barY}:w=${targetWidth}:h=${BAR_HEIGHT}:color=${color}@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+
+    // Entity name with visibility
+    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanName}:fontcolor=0xffffff:fontsize=36:x=${BAR_AREA_LEFT - 280}:y=${barY + BAR_HEIGHT / 2 - 18}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+
+    // Animated value counter with visibility
+    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${valueCounter}\\:d}':fontcolor=0xffffff:fontsize=40:x=${BAR_AREA_LEFT + targetWidth + 16}:y=${barY + BAR_HEIGHT / 2 - 20}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+  });
+
+  // Add trim filter before closing the filter chain
+  if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
+    filterComplex += `,trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
+  } else {
+    filterComplex += "[v]";
+  }
+
+  const args = [
+    ...inputArgs,
+    "-t", String(duration),
+    "-filter_complex", filterComplex,
+    "-map", "[v]",
+    "-an", // NO AUDIO
+    "-c:v", "libx264",
+    "-preset", "medium",
+    "-crf", "23",
+    "-r", String(fps),
+    "-pix_fmt", "yuv420p",
+    clipPath,
+  ];
+
+  await runFFmpeg(args, log);
+}
+
+/**
+ * Renders an animated quote card as SILENT video.
+ * 
+ * Animations:
+ * - Large decorative quote mark
+ * - Accent bar slides in from top
+ * - Quote text and author name
+ *
+ * @param {Object} componentData - {quote, author}
+ * @param {number} videoDuration - Exact duration from audio
+ * @param {string} clipPath
+ * @param {string|null} backgroundVideoPath
+ * @param {Object} log
+ */
+async function renderAnimatedQuote(
+  componentData,
+  videoDuration,
+  clipPath,
+  backgroundVideoPath,
+  log,
+) {
+  const { quote = "Quote", author = "" } = componentData;
+
+  // Truncate and sanitize for FFmpeg
+  const maxQuoteLength = 120;
+  const rawQuote = String(quote).substring(0, maxQuoteLength) + (quote.length > maxQuoteLength ? '...' : '');
+  const cleanQuote  = sanitizeForFFmpeg(rawQuote, 125);
+  const cleanAuthor = sanitizeForFFmpeg(author, 40);
+
+  const duration = videoDuration;
+  const fps = OUTPUT_FPS;
+
+  let filterComplex;
+  let inputArgs;
+
+  if (backgroundVideoPath && fs.existsSync(backgroundVideoPath)) {
+    inputArgs = ["-y", "-stream_loop", "-1", "-i", backgroundVideoPath];
+    filterComplex =
+      `[0:v]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}[bg];` +
+      `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.65:t=fill,` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b@0.8:t=fill,` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
+      `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
+  } else {
+    inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:d=${duration}:r=${fps}`];
+    filterComplex =
+      `[0:v]drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b:t=fill,` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200)[v]`;
+  }
+
+  const args = [
+    ...inputArgs,
+    "-t", String(duration),
+    "-filter_complex", filterComplex,
+    "-map", "[v]",
+    "-an", // NO AUDIO
+    "-c:v", "libx264",
+    "-preset", "medium",
+    "-crf", "23",
+    "-r", String(fps),
+    "-pix_fmt", "yuv420p",
+    clipPath
+  ];
+  
+  await runFFmpeg(args, log);
+}
+
+// ─── Cinematic Animated Primitives End ───────────────────────────────────────
+
+// ─── Primitive renderer ───────────────────────────────────────────────────────
+
+/**
+ * Renders a graphic primitive with cinematic animations as SILENT video.
+ *
+ * Strategy:
+ * - Stat cards: Animated counter with glow effects
+ * - Timeline: Animated timeline with zoom and reveal
+ * - Comparison: Animated bar chart growth
+ * - Quote: Text reveal with fade-in
+ *
+ * All use FFmpeg's drawtext and color filters for pure-FFmpeg animation.
+ * No static PNG — everything is generated dynamically during encoding.
+ *
+ * AUDIO-FIRST: Renders silent video using videoDuration from actual audio measurement.
+ *
+ * @param {Object} asset - Primitive asset descriptor
+ * @param {number} videoDuration - Exact duration from audio (source of truth)
+ * @param {string} clipPath - Final silent MP4 output
+ * @param {Object} scene - Full scene object (for background asset access)
+ * @param {Object} log
+ */
+async function renderPrimitiveClip(
+  asset,
+  videoDuration,
+  clipPath,
+  scene,
+  log,
+) {
+  log.info(
+    { sceneIndex: scene.index, primitive: asset.primitive, videoDuration },
+    `Rendering ${asset.primitive} as silent video`,
+  );
+
+  const { primitive, componentData } = asset;
+  
+  // Check if scene has a stock video/image asset for background
+  const backgroundAsset = scene.assets?.find(
+    a => (a.type === 'video' || a.type === 'image') && a.localPath && fs.existsSync(a.localPath)
+  );
+  const backgroundPath = backgroundAsset?.localPath || null;
+
+  switch (primitive) {
+    case "stat_card":
+      await renderAnimatedStatCard(
+        componentData,
+        videoDuration, // ← Changed
+        clipPath,
+        backgroundPath,
+        log,
+      );
+      break;
+
+    case "timeline_card":
+      await renderAnimatedTimeline(
+        componentData,
+        videoDuration, // ← Changed
+        clipPath,
+        backgroundPath,
+        log,
+      );
+      break;
+
+    case "comparison_chart":
+      await renderAnimatedChart(
+        componentData,
+        videoDuration, // ← Changed
+        clipPath,
+        backgroundPath,
+        log,
+      );
+      break;
+
+    case "quote_card":
+      await renderAnimatedQuote(
+        componentData,
+        videoDuration, // ← Changed
+        clipPath,
+        backgroundPath,
+        log,
+      );
+      break;
+
+    default:
+      // Fallback: render as static with Ken Burns
+      const clipsDir = path.dirname(clipPath);
+      const pngPath = path.join(clipsDir, `primitive_${scene.index}.png`);
+      await renderPrimitive(asset.primitive, asset.componentData, pngPath);
+      await renderKenBurnsClip(
+        pngPath,
+        videoDuration, // ← Changed
+        clipPath,
+        scene.index,
+        log,
+      );
+      try {
+        fs.unlinkSync(pngPath);
+      } catch {
+        /* non-fatal */
+      }
+  }
+
+  log.info(
+    { sceneIndex: scene.index, primitive: asset.primitive },
+    "Primitive rendered as silent video",
+  );
+}
+
+// ─── Scene dispatcher ─────────────────────────────────────────────────────────
+
+/**
+ * Renders a single scene as SILENT video using actualDuration from audio.
+ *
+ * AUDIO-FIRST: Uses scene.actualDuration (extracted from audio file) as the
+ * exact duration for video rendering. Video will have exactly actualDuration × fps frames.
+ *
+ * @param {Object} scene - Scene with actualDuration, audioPath, and assets
+ * @param {string} clipPath - Output path for silent video clip
+ * @param {Object} log
+ */
+async function renderSceneClip(scene, clipPath, log) {
+  if (!scene.assets || scene.assets.length === 0) {
+    throw new RenderError(`Scene ${scene.index} has no assets`);
+  }
+  if (!scene.audioPath || !fs.existsSync(scene.audioPath)) {
+    throw new RenderError(
+      `Scene ${scene.index} missing audio: ${scene.audioPath}`,
+    );
+  }
+  
+  // CRITICAL: Use actualDuration from audio (source of truth)
+  if (!scene.actualDuration || scene.actualDuration <= 0) {
+    throw new RenderError(
+      `Scene ${scene.index} missing actualDuration - audio must be generated with duration extraction`
+    );
+  }
+
+  const asset = scene.assets[0];
+  const videoDuration = scene.actualDuration; // ← Source of truth
+
+  // ── Primitive asset → render graphic as silent video ─────────────────────
+  if (asset.type === "primitive") {
+    await renderPrimitiveClip(
+      asset,
+      videoDuration, // ← Changed from audioPath, audioDuration
+      clipPath,
+      scene,  // Pass full scene for background asset access
+      log,
+    );
+    
+    // Validate the rendered clip
+    if (!fs.existsSync(clipPath)) {
+      throw new RenderError(`Scene ${scene.index} primitive clip was not created: ${clipPath}`);
+    }
+    const stats = fs.statSync(clipPath);
+    if (stats.size === 0) {
+      throw new RenderError(`Scene ${scene.index} primitive clip is empty (0 bytes): ${clipPath}`);
+    }
+    log.info({ sceneIndex: scene.index, clipPath, sizeKB: Math.round(stats.size / 1024) }, "Primitive clip validated");
+    return;
+  }
+
+  // ── Stock / image asset ─────────────────────────────────────────────────── 
+  if (!fs.existsSync(asset.localPath)) {
+    throw new RenderError(
+      `Scene ${scene.index} missing asset file: ${asset.localPath}`,
+    );
+  }
+
+  log.info(
+    { sceneIndex: scene.index, assetType: asset.type, videoDuration },
+    "Rendering scene clip (silent)",
+  );
+
+  if (asset.type === "video") {
+    const stockDuration = asset.duration || videoDuration;
+    await renderVideoClip(
+      asset.localPath,
+      stockDuration,
+      videoDuration, // ← Changed from audioPath, audioDuration
+      clipPath,
+      log,
+    );
+  } else if (asset.panEffect) {
+    // image_pan strategy — Ken Burns slow zoom/pan effect
+    await renderKenBurnsClip(
+      asset.localPath,
+      videoDuration, // ← Changed from audioPath, audioDuration
+      clipPath,
+      scene.index,
+      log,
+    );
+  } else {
+    // Standard stock image — static with scale/pad
+    await renderImageClip(
+      asset.localPath,
+      videoDuration, // ← Changed from audioPath, audioDuration
+      clipPath,
+      log,
+    );
+  }
+
+  log.info({ sceneIndex: scene.index, clipPath }, "Scene clip done (silent)");
+}
+
+// ─── Final video assembly (Audio-First) ──────────────────────────────────────
+
+/**
+ * Assembles final video from silent clips + audio files.
+ * Uses concat demuxer for fast copy-codec concatenation.
+ *
+ * AUDIO-FIRST APPROACH:
+ * 1. Concat all silent video clips (copy codec - fast)
+ * 2. Concat all audio files (copy codec - fast)
+ * 3. Mux final video + audio together
+ * 4. Perfect sync because video was rendered to exact audio duration
+ *
+ * @param {string[]} silentClipPaths - Silent video clips (video stream only)
+ * @param {string[]} audioPaths - Audio files (in same order)
+ * @param {string} outputPath - Final video output
+ * @param {Object} log
+ */
+async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log) {
+  // Special case: single scene
+  if (silentClipPaths.length === 1) {
+    log.info("Single scene — muxing video + audio directly");
+    
+    await runFFmpeg([
+      "-y",
+      "-i", silentClipPaths[0],
+      "-i", audioPaths[0],
+      "-c:v", "copy",  // Copy video stream (already encoded)
+      "-c:a", "aac",   // Encode audio to AAC for MP4 container
+      "-b:a", "128k",
+      "-shortest",
+      outputPath
+    ], log);
+    
+    log.info({ outputPath }, "Single scene video assembled");
+    return;
+  }
+
+  const tempDir = path.dirname(outputPath);
+  const videoListPath = path.join(tempDir, "_video_concat.txt");
+  const audioListPath = path.join(tempDir, "_audio_concat.txt");
+  const concatVideoPath = path.join(tempDir, "_concat_video.mp4");
+  const concatAudioPath = path.join(tempDir, "_concat_audio.mp3");
+
+  try {
+    // Step 1: Create concat list files
+    const videoList = silentClipPaths
+      .map(p => `file '${p.replace(/\\/g, '/')}'`)
+      .join("\n");
+    fs.writeFileSync(videoListPath, videoList, "utf8");
+
+    const audioList = audioPaths
+      .map(p => `file '${p.replace(/\\/g, '/')}'`)
+      .join("\n");
+    fs.writeFileSync(audioListPath, audioList, "utf8");
+
+    log.info({ clipCount: silentClipPaths.length }, "Concatenating silent video clips");
+
+    // Step 2: Concat silent videos (copy codec - no re-encode)
+    await runFFmpeg([
+      "-y",
+      "-f", "concat",
+      "-safe", "0",
+      "-i", videoListPath,
+      "-c", "copy",
+      concatVideoPath
+    ], log);
+
+    log.info({ audioCount: audioPaths.length }, "Concatenating audio files");
+
+    // Step 3: Concat audio files (copy codec)
+    await runFFmpeg([
+      "-y",
+      "-f", "concat",
+      "-safe", "0",
+      "-i", audioListPath,
+      "-c", "copy",
+      concatAudioPath
+    ], log);
+
+    log.info("Muxing final video + audio");
+
+    // Step 4: Mux video + audio together
+    await runFFmpeg([
+      "-y",
+      "-i", concatVideoPath,
+      "-i", concatAudioPath,
+      "-c:v", "copy",  // Copy video stream (already encoded)
+      "-c:a", "aac",   // Re-encode audio to AAC for MP4 container
+      "-b:a", "128k",
+      "-shortest",     // Stop at shorter stream (should be equal)
+      outputPath
+    ], log);
+
+    log.info({ outputPath }, "Final video assembled");
+
+  } finally {
+    // Cleanup temp files
+    const tempFiles = [videoListPath, audioListPath, concatVideoPath, concatAudioPath];
+    for (const file of tempFiles) {
+      try {
+        if (fs.existsSync(file)) {
+          fs.unlinkSync(file);
+        }
+      } catch (e) {
+        log.warn({ file, err: e.message }, "Cleanup of temp file failed (non-fatal)");
+      }
+    }
+  }
+}
+
+// ─── Main entry point ─────────────────────────────────────────────────────────
+
+async function renderVideo(scenes, jobId, log, onProgress) {
+  const clipsDir = path.join(config.storage.jobs, jobId, "clips");
+  const exportsDir = path.join(config.storage.exports, jobId);
+
+  fs.mkdirSync(clipsDir, { recursive: true });
+  fs.mkdirSync(exportsDir, { recursive: true });
+
+  const silentClipPaths = [];
+  const audioPaths = [];
+
+  // Phase 2: Render silent video for each scene
+  for (let i = 0; i < scenes.length; i++) {
+    const scene = scenes[i];
+    
+    // Validate scene has actual duration from audio
+    if (!scene.actualDuration || scene.actualDuration <= 0) {
+      throw new RenderError(
+        `Scene ${i} missing actualDuration - audio must be generated first`
+      );
+    }
+    if (!scene.audioPath || !fs.existsSync(scene.audioPath)) {
+      throw new RenderError(
+        `Scene ${i} missing audio file: ${scene.audioPath}`
+      );
+    }
+    
+    const clipPath = path.join(clipsDir, `clip_${scene.index}.mp4`);
+
+    // Per-scene error isolation: a single scene failing (e.g. FFmpeg chokes on
+    // unusual characters in a drawtext filter) must NOT abort the whole render.
+    // Fall back to a solid black clip of the correct duration so the final
+    // video keeps all its audio and timing intact.
+    try {
+      await renderSceneClip(scene, clipPath, log);
+    } catch (sceneErr) {
+      log.error(
+        { sceneIndex: scene.index, err: sceneErr.message },
+        `Scene ${scene.index} render failed — substituting black frame clip`
+      );
+      // Render a plain black silent clip of the exact correct duration
+      await runFFmpeg([
+        "-y",
+        "-f", "lavfi",
+        "-i", `color=c=black:s=${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}:r=${OUTPUT_FPS}`,
+        "-t", String(scene.actualDuration),
+        "-an",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        clipPath,
+      ], log);
+    }
+
+    silentClipPaths.push(clipPath);
+    audioPaths.push(scene.audioPath);
+
+    if (onProgress) {
+      onProgress({
+        stage: "rendering",
+        percent: Math.round(((i + 1) / scenes.length) * 90),
+        message: `Rendered scene ${i + 1} of ${scenes.length}`,
+      });
+    }
+  }
+
+  const outputPath = path.join(exportsDir, "video.mp4");
+  
+  // Phase 3: Assemble final video (concat silent clips + audio, then mux)
+  log.info({ sceneCount: scenes.length }, "Assembling final video with audio");
+  await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log);
+
+  if (onProgress) {
+    onProgress({
+      stage: "rendering",
+      percent: 100,
+      message: "Video rendering complete",
+    });
+  }
+
+  // Clean up intermediate clips
+  for (const clipPath of silentClipPaths) {
+    try {
+      fs.unlinkSync(clipPath);
+    } catch {
+      /* non-fatal */
+    }
+  }
+
+  return outputPath;
+}
+
+module.exports = { renderVideo };

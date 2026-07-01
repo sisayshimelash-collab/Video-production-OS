@@ -1,0 +1,68 @@
+'use strict';
+
+// Config and logger must be the first two requires.
+// Config validates all env vars and throws immediately if any are missing.
+const config = require('./src/config');
+const logger = require('./src/lib/logger');
+const app = require('./src/app');
+const { validateFFmpeg } = require('./src/services/video/ffmpeg.helper');
+const fs = require('fs');
+
+// ─── Process-level crash guards ───────────────────────────────────────────────
+// Prevent a single unhandled exception or rejected promise from killing the
+// server mid-job. Log it and keep running — the pipeline's own try/catch
+// will mark the job as FAILED via jobManager.failJob().
+
+process.on('uncaughtException', (err) => {
+  logger.error({ err: err.message, stack: err.stack }, 'Uncaught exception — server kept alive');
+});
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  const stack = reason instanceof Error ? reason.stack : undefined;
+  logger.error({ err: msg, stack }, 'Unhandled promise rejection — server kept alive');
+});
+
+async function start() {
+  // --- Pre-flight checks ---
+
+  // Ensure all storage directories exist
+  fs.mkdirSync(config.storage.jobs, { recursive: true });
+  fs.mkdirSync(config.storage.cache.assets, { recursive: true });
+  fs.mkdirSync(config.storage.cache.tts, { recursive: true });
+  fs.mkdirSync(config.storage.exports, { recursive: true });
+
+  logger.info({ storageRoot: config.storage.root }, 'Storage directories ready');
+
+  // Validate FFmpeg before accepting any jobs
+  try {
+    const version = await validateFFmpeg();
+    logger.info({ version }, 'FFmpeg validated');
+  } catch (err) {
+    logger.error({ err: err.message }, 'FFmpeg validation failed — server will not start');
+    process.exit(1);
+  }
+
+  // Log active providers
+  logger.info({ provider: config.tts.provider }, 'TTS provider configured');
+  logger.info(
+    {
+      pexels: !!config.assets.pexels.apiKey,
+      unsplash: !!config.assets.unsplash.accessKey,
+    },
+    'Asset providers configured'
+  );
+
+  // --- Start server ---
+  const { port } = config.server;
+  app.listen(port, () => {
+    logger.info({ port }, `Video Production OS server running on http://localhost:${port}`);
+    logger.info('Ready to accept jobs. POST /api/jobs to start.');
+  });
+}
+
+start().catch((err) => {
+  // Catches config validation errors and any other startup failures
+  console.error('Fatal startup error:', err.message);
+  process.exit(1);
+});

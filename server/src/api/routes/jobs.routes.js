@@ -1,0 +1,167 @@
+'use strict';
+
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const { ValidationError } = require('../../lib/errors');
+const jobManager = require('../../jobs/job.manager');
+const { runPipeline } = require('../../jobs/pipeline');
+
+const router = express.Router();
+
+/**
+ * Valid edge-tts voice IDs the client is allowed to request.
+ * Anything outside this list is rejected — prevents arbitrary CLI injection.
+ */
+const ALLOWED_VOICES = [
+  'en-US-AndrewNeural',
+  'en-US-BrianNeural',
+  'en-US-ChristopherNeural',
+]
+
+/**
+ * POST /api/jobs
+ * Create a new video generation job and start the pipeline.
+ *
+ * Body: { script: string, voiceModel?: string }
+ * Returns: Job object (status: CREATED)
+ *
+ * The pipeline runs asynchronously — the client should poll
+ * GET /api/jobs/:id to track progress.
+ */
+router.post('/', (req, res, next) => {
+  try {
+    const { script, voiceModel } = req.body;
+
+    if (!script || typeof script !== 'string') {
+      throw new ValidationError('Request body must include a "script" string field');
+    }
+
+    const trimmed = script.trim();
+    if (trimmed.length < 10) {
+      throw new ValidationError('Script must be at least 10 characters long');
+    }
+
+    if (trimmed.length > 50000) {
+      throw new ValidationError('Script exceeds maximum length of 50,000 characters');
+    }
+
+    // Validate voice model — fall back to env default if not supplied
+    const resolvedVoice = voiceModel && typeof voiceModel === 'string'
+      ? voiceModel.trim()
+      : null;
+
+    if (resolvedVoice && !ALLOWED_VOICES.includes(resolvedVoice)) {
+      throw new ValidationError(
+        `Invalid voiceModel "${resolvedVoice}". Allowed: ${ALLOWED_VOICES.join(', ')}`
+      );
+    }
+
+    const job = jobManager.createJob(trimmed, resolvedVoice);
+
+    // Start pipeline in the background — do NOT await
+    // The client polls for updates
+    runPipeline(job.id).catch(() => {
+      // Errors are handled inside runPipeline (via jobManager.failJob)
+      // This catch prevents unhandled promise rejection warnings
+    });
+
+    res.status(201).json(job);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/jobs
+ * List all jobs, sorted by creation date (newest first).
+ *
+ * Returns: Job summary array
+ */
+router.get('/', (req, res, next) => {
+  try {
+    const jobs = jobManager.listJobs();
+    res.json(jobs);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/jobs/:id
+ * Get a single job by ID.
+ *
+ * Returns: Full job object including scenes, progress, outputPath
+ */
+router.get('/:id', (req, res, next) => {
+  try {
+    const job = jobManager.getJob(req.params.id);
+    res.json(job);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/jobs/:id/video
+ * Stream the rendered video file to the client.
+ *
+ * Supports HTTP range requests so the browser video player
+ * can seek without downloading the full file.
+ */
+router.get('/:id/video', (req, res, next) => {
+  try {
+    const job = jobManager.getJob(req.params.id);
+
+    if (job.status !== 'COMPLETE') {
+      return res.status(409).json({
+        error: {
+          code: 'JOB_NOT_COMPLETE',
+          message: `Job is not complete yet (current status: ${job.status})`,
+        },
+      });
+    }
+
+    if (!job.outputPath || !fs.existsSync(job.outputPath)) {
+      return res.status(404).json({
+        error: {
+          code: 'VIDEO_NOT_FOUND',
+          message: 'Output video file not found on disk',
+        },
+      });
+    }
+
+    const stat = fs.statSync(job.outputPath);
+    const fileSize = stat.size;
+    const range = req.headers.range;
+
+    if (range) {
+      // Support range requests for video seeking
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const chunkSize = end - start + 1;
+
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': chunkSize,
+        'Content-Type': 'video/mp4',
+      });
+
+      fs.createReadStream(job.outputPath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        'Content-Length': fileSize,
+        'Content-Type': 'video/mp4',
+        'Content-Disposition': `inline; filename="video_${job.id}.mp4"`,
+      });
+
+      fs.createReadStream(job.outputPath).pipe(res);
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

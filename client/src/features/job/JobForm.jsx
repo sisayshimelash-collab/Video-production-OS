@@ -1,0 +1,156 @@
+import { useState } from 'react'
+
+const PLACEHOLDER = `Paste your video script here.
+
+The system supports three formats:
+
+1. Plain prose — just write naturally, scenes are detected automatically.
+
+2. Paragraph breaks — separate scenes with a blank line.
+
+3. Explicit markers — use [SCENE 1], [SCENE 2] etc. for precise control.
+
+Example:
+
+The Amazon rainforest covers over five million square kilometers. It is home to more species of plants and animals than any other ecosystem on Earth.
+
+Scientists estimate that the rainforest produces twenty percent of the world's oxygen, making it critical for global climate stability.`
+
+/**
+ * Available edge-tts neural voice options.
+ * value  → edge-tts voice ID passed to the CLI
+ * label  → human-readable name shown in the dropdown
+ * badge  → optional short tag shown next to the label
+ */
+const VOICE_OPTIONS = [
+  {
+    value: 'en-US-BrianNeural',
+    label: 'Microsoft Brian (US Male)',
+    badge: 'Recommended · Science / Documentary',
+  },
+  {
+    value: 'en-US-AndrewNeural',
+    label: 'Microsoft Andrew (US Male)',
+    badge: null,
+  },
+  {
+    value: 'en-US-ChristopherNeural',
+    label: 'Microsoft Christopher (US Male)',
+    badge: null,
+  },
+]
+
+const DEFAULT_VOICE = VOICE_OPTIONS[0].value
+
+/**
+ * JobForm — script input, narration settings, and job submission.
+ *
+ * @param {Function} onSubmit  - Called with { script, voiceModel }
+ * @param {boolean}  disabled  - Disables the form while a job is running
+ */
+export function JobForm({ onSubmit, disabled }) {
+  const [script, setScript]       = useState('')
+  const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    const trimmed = script.trim()
+    if (trimmed.length >= 10) {
+      onSubmit({ script: trimmed, voiceModel })
+    }
+  }
+
+  const charCount   = script.length
+  const isValid     = script.trim().length >= 10
+  const isOverLimit = charCount > 50000
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      {/* Script textarea */}
+      <div className="relative">
+        <textarea
+          value={script}
+          onChange={(e) => setScript(e.target.value)}
+          disabled={disabled}
+          placeholder={PLACEHOLDER}
+          rows={14}
+          className={`
+            w-full px-4 py-3 text-sm font-mono leading-relaxed
+            bg-white border rounded-lg resize-none
+            placeholder:text-zinc-300 text-zinc-800
+            focus:outline-none focus:ring-1
+            disabled:opacity-50 disabled:cursor-not-allowed
+            transition-colors
+            ${isOverLimit
+              ? 'border-red-300 focus:ring-red-300'
+              : 'border-zinc-200 focus:ring-zinc-400'
+            }
+          `}
+        />
+        <div className={`
+          absolute bottom-3 right-3 text-xs tabular-nums
+          ${isOverLimit ? 'text-red-500' : 'text-zinc-300'}
+        `}>
+          {charCount.toLocaleString()} / 50,000
+        </div>
+      </div>
+
+      {/* Narration settings panel */}
+      <div className="bg-zinc-50 border border-zinc-100 rounded-lg px-4 py-3 space-y-2">
+        <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+          Narration Settings
+        </p>
+
+        <div className="flex flex-col gap-1">
+          <label
+            htmlFor="voice-model-select"
+            className="text-xs font-medium text-zinc-600"
+          >
+            Voice Model
+          </label>
+
+          <select
+            id="voice-model-select"
+            value={voiceModel}
+            onChange={(e) => setVoiceModel(e.target.value)}
+            disabled={disabled}
+            className="
+              w-full text-sm px-3 py-2 rounded-md
+              bg-white border border-zinc-200 text-zinc-800
+              focus:outline-none focus:ring-1 focus:ring-zinc-400
+              disabled:opacity-50 disabled:cursor-not-allowed
+              transition-colors
+            "
+          >
+            {VOICE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}{opt.badge ? ` — ${opt.badge}` : ''}
+              </option>
+            ))}
+          </select>
+
+          {/* Inline hint for the selected voice */}
+          {VOICE_OPTIONS.find((o) => o.value === voiceModel)?.badge && (
+            <p className="text-[11px] text-zinc-400 leading-snug">
+              ★&nbsp;{VOICE_OPTIONS.find((o) => o.value === voiceModel).badge}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <button
+        type="submit"
+        disabled={disabled || !isValid || isOverLimit}
+        className="
+          w-full py-2.5 px-4 text-sm font-medium
+          bg-zinc-900 text-white rounded-lg
+          hover:bg-zinc-700 active:bg-zinc-800
+          disabled:opacity-40 disabled:cursor-not-allowed
+          transition-colors duration-150
+        "
+      >
+        {disabled ? 'Generating…' : 'Generate Video'}
+      </button>
+    </form>
+  )
+}

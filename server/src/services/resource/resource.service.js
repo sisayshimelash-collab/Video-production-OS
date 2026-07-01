@@ -1,0 +1,1187 @@
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const axios = require("axios");
+const config = require("../../config");
+const logger = require("../../lib/logger");
+const { AssetFetchError } = require("../../lib/errors");
+const pexelsProvider = require("./providers/pexels.provider");
+const pixabayProvider = require("./providers/pixabay.provider");
+const unsplashProvider = require("./providers/unsplash.provider");
+const wikimediaProvider = require("./providers/wikimedia.provider");
+const { EntityCacheService } = require("../entity/entity-cache.service");
+
+/**
+ * Resource Manager — Asset Router
+ *
+ * Task 2 upgrade: reads scene.visualContract and routes each scene to
+ * one of three asset strategies:
+ *
+ *   PRIMITIVE  — stat_card, quote_card, timeline_card, comparison_chart
+ *                No download. Returns a marker object.
+ *                video.service renders this as a graphic (Task 3).
+ *
+ *   IMAGE_PAN  — fetches a STILL IMAGE from stock providers.
+ *                Marked for Ken Burns effect in video.service (Task 4).
+ *                Used for historical/image_pan primitive scenes.
+ *
+ *   STOCK      — existing behaviour. Tries video providers first,
+ *                falls back through image providers.
+ *
+ * The video compiler reads asset.type to decide rendering strategy:
+ *   'primitive' → render graphic (Task 3)
+ *   'image'     → Ken Burns or static (Task 4)
+ *   'video'     → trim/loop stock clip (existing)
+ *
+ * ── Graceful degradation (no-throw candidate fetchers) ──────────────────────
+ *
+ * fetchStandardImageCandidates, fetchHistoricalImageCandidates, and
+ * fetchAssetCandidates / fetchImageCandidates NEVER throw when providers
+ * return no results or are unreachable (DNS failure, rate limit, outage,
+ * etc). Every provider in these chains catches its own error and falls
+ * through to the next provider. If ALL providers in a chain fail, the
+ * function returns an empty array [] rather than throwing.
+ *
+ * This means every call site that consumes these functions' return value
+ * MUST check candidates.length === 0 before calling pickUnusedCandidate(),
+ * since pickUnusedCandidate() on an empty array returns undefined, which
+ * would otherwise crash a few lines later on `chosen.provider`.
+ *
+ * When a candidate list comes back empty, the calling code falls back to
+ * a `quote_card` primitive placeholder so that ONE scene's failed image
+ * search degrades that single scene only — it never kills the rest of
+ * the job. This was the root cause of a production incident where an
+ * Unsplash DNS failure (ENOTFOUND api.unsplash.com) on scene 2/131 threw
+ * all the way up through fetchSceneAssets → fetchAllSceneAssets →
+ * runPipeline and aborted a job where 131/131 TTS scenes had already
+ * completed successfully.
+ */
+
+const CANDIDATE_POOL_SIZE = 8;
+
+// Primitives that never need a stock asset download
+const GRAPHIC_PRIMITIVES = [
+  "stat_card",
+  "comparison_chart",
+  "quote_card",
+  "timeline_card",
+];
+
+// ─── Niche Detection & Query Enhancement ──────────────────────────────────────
+
+/**
+ * Detects the content niche from scene text and enhances fallback search query.
+ * Used when no named entities are found but we still need relevant visuals.
+ *
+ * @param {string} fallbackQuery - Original search query
+ * @param {string} sceneText - Full scene narration text
+ * @returns {string} Enhanced query with niche-specific terms
+ */
+function enhanceFallbackQueryWithNicheTerms(fallbackQuery, sceneText) {
+  const textLower = sceneText.toLowerCase();
+
+  // Niche detection patterns
+  const niches = {
+    technology: {
+      keywords: ['inventor', 'innovation', 'machine', 'invention', 'technology', 'engineer', 'workshop', 'experiment', 'prototype', 'device'],
+      searchTerms: ['innovation workshop', 'inventor laboratory', 'technology workshop', 'engineering innovation']
+    },
+    history: {
+      keywords: ['history', 'historical', 'century', 'era', 'past', 'ancient', 'period', 'revolution', 'war', 'dynasty'],
+      searchTerms: ['historical moment', 'historical figure', 'historical event', 'history archive']
+    },
+    science: {
+      keywords: ['scientist', 'research', 'laboratory', 'experiment', 'discovery', 'science', 'study', 'analysis', 'theory'],
+      searchTerms: ['scientific research', 'scientist portrait', 'laboratory work', 'scientific discovery']
+    },
+    business: {
+      keywords: ['business', 'entrepreneur', 'startup', 'company', 'founder', 'enterprise', 'corporate', 'industry', 'organization'],
+      searchTerms: ['business entrepreneur', 'startup founder', 'office workspace', 'business innovation']
+    },
+    psychology: {
+      keywords: ['psychology', 'mind', 'behavior', 'emotion', 'human', 'mental', 'development', 'learning', 'thought'],
+      searchTerms: ['psychology study', 'human behavior', 'learning development', 'psychology research']
+    },
+    nature: {
+      keywords: ['nature', 'environment', 'climate', 'wildlife', 'animal', 'forest', 'ecosystem', 'landscape', 'species'],
+      searchTerms: ['nature landscape', 'wildlife nature', 'ecosystem nature', 'natural world']
+    },
+    motivation: {
+      keywords: ['inspiration', 'inspire', 'courage', 'perseverance', 'dream', 'passion', 'purpose', 'legacy', 'impact', 'change'],
+      searchTerms: ['inspirational portrait', 'human achievement', 'personal success', 'life journey']
+    },
+    art: {
+      keywords: ['artist', 'art', 'creative', 'design', 'painting', 'sculpture', 'cultural', 'creative', 'masterpiece'],
+      searchTerms: ['artist studio', 'creative work', 'artistic creation', 'art masterpiece']
+    }
+  };
+
+  // Detect niche by matching keywords
+  let detectedNiche = null;
+  let maxMatches = 0;
+
+  for (const [niche, config] of Object.entries(niches)) {
+    const matches = config.keywords.filter(keyword => textLower.includes(keyword)).length;
+    if (matches > maxMatches) {
+      maxMatches = matches;
+      detectedNiche = niche;
+    }
+  }
+
+  // If no niche detected or very few matches, use generic enhancement
+  if (!detectedNiche || maxMatches < 2) {
+    return `${fallbackQuery} portrait scene`;
+  }
+
+  // Enhance query with niche-specific terms
+  const nicheTerms = niches[detectedNiche].searchTerms;
+  const randomNicheTerm = nicheTerms[Math.floor(Math.random() * nicheTerms.length)];
+
+  return `${fallbackQuery} ${randomNicheTerm}`;
+}
+
+// ─── Route decision ───────────────────────────────────────────────────────────
+
+/**
+ * Determines the asset strategy for a scene based on its visual contract.
+ *
+ * @param {Object} scene
+ * @returns {'primitive' | 'image_pan' | 'stock'}
+ */
+function resolveAssetStrategy(scene) {
+  const contract = scene.visualContract;
+
+  if (!contract) return "stock";
+
+  const { visualPrimitive, emotionalPeak } = contract;
+
+  // Graphic primitives — never fetch stock
+  if (GRAPHIC_PRIMITIVES.includes(visualPrimitive)) return "primitive";
+
+  // image_pan explicitly requested — fetch image (not video)
+  if (visualPrimitive === "image_pan") return "image_pan";
+
+  // Emotional peak scenes get stock video but we log the flag
+  // (Task 3 will eventually force quote_card here when possible)
+  return "stock";
+}
+
+// ─── Primitive asset builder ──────────────────────────────────────────────────
+
+/**
+ * Returns a primitive asset descriptor.
+ * No download — just a marker object the video compiler reads in Task 3.
+ *
+ * @param {Object} scene
+ * @returns {AssetRef}
+ */
+function buildPrimitiveAsset(scene) {
+  const { visualPrimitive, componentData, assetFallback } =
+    scene.visualContract;
+  return {
+    type: "primitive",
+    primitive: visualPrimitive,
+    componentData,
+    // Keep fallback keywords in case Task 3 renderer needs context
+    fallbackQuery: assetFallback?.searchKeywords || scene.visualPrompt,
+    localPath: null, // No file — renderer generates this at video compile time
+  };
+}
+
+/**
+ * Builds a quote_card placeholder asset for a scene whose image/video
+ * search came back completely empty across every provider. Centralized
+ * here so every call site produces an identical, consistent placeholder
+ * shape instead of hand-rolling the object inline.
+ *
+ * @param {Object} scene
+ * @param {string} query - The search query that ultimately found nothing
+ * @param {string} fallbackReason - Short machine-readable reason code
+ * @returns {AssetRef}
+ */
+function buildPlaceholderAsset(scene, query, fallbackReason = "all_providers_failed") {
+  // Truncate to ~400 characters - the new quote renderer handles up to 500 comfortably
+  const quote = scene.text.length > 400 
+    ? scene.text.slice(0, 397) + "..." 
+    : scene.text;
+    
+  return {
+    type: "primitive",
+    primitive: "quote_card",
+    componentData: { quote, author: "" },
+    fallbackQuery: query,
+    fallbackReason,
+    source: "primitive",
+    localPath: null,
+  };
+}
+
+// ─── Provider chain ───────────────────────────────────────────────────────────
+
+/**
+ * Fetches video candidates from Pexels then Pixabay.
+ * Returns empty array (not throw) if neither has results — caller decides fallback.
+ */
+async function fetchVideoCandidates(query, log) {
+  if (config.assets.pexels.apiKey) {
+    try {
+      const refs = await pexelsProvider.searchVideos(
+        query,
+        CANDIDATE_POOL_SIZE,
+      );
+      log.info(
+        { query, provider: "pexels", type: "video", count: refs.length },
+        "Video assets found",
+      );
+      return refs;
+    } catch {
+      log.info({ query }, "Pexels videos: no results");
+    }
+  }
+
+  if (config.assets.pixabay.apiKey) {
+    try {
+      const refs = await pixabayProvider.searchVideos(
+        query,
+        CANDIDATE_POOL_SIZE,
+      );
+      log.info(
+        { query, provider: "pixabay", type: "video", count: refs.length },
+        "Video assets found",
+      );
+      return refs;
+    } catch {
+      log.info({ query }, "Pixabay videos: no results");
+    }
+  }
+
+  return [];
+}
+
+/**
+ * Fetches image candidates for HISTORICAL scenes (image_pan strategy).
+ *
+ * Provider order:
+ *   1. Wikimedia Commons  ← PRIMARY: authentic CC-licensed historical photos
+ *   2. Pexels images      ← fallback
+ *   3. Pixabay images     ← fallback
+ *   4. Unsplash images    ← last resort
+ *
+ * Wikimedia is tried first because it has the most authentic historical
+ * football/sports photographs that stock sites simply don't carry.
+ *
+ * Never throws — falls through to fetchStandardImageCandidates, which
+ * itself never throws (see module-level comment on graceful degradation).
+ * Returns [] if every provider in the full chain comes up empty.
+ *
+ * @param {string} query
+ * @param {Object} log
+ * @returns {Promise<AssetRef[]>}
+ */
+async function fetchHistoricalImageCandidates(query, log) {
+  // 1. Wikimedia Commons — primary for historical content
+  try {
+    const refs = await wikimediaProvider.searchImages(
+      query,
+      CANDIDATE_POOL_SIZE,
+    );
+    if (refs.length > 0) {
+      log.info(
+        { query, provider: "wikimedia", count: refs.length },
+        "Historical images found",
+      );
+      return refs;
+    }
+    log.info({ query }, "Wikimedia: no results — trying stock providers");
+  } catch {
+    log.info({ query }, "Wikimedia: no results — trying stock providers");
+  }
+
+  // 2-4. Fall through to standard image chain (never throws — returns [] at worst)
+  return fetchStandardImageCandidates(query, log);
+}
+
+/**
+ * Fetches image candidates from stock providers (standard chain).
+ *
+ * Provider order:
+ *   1. Pexels images
+ *   2. Pixabay images
+ *   3. Wikimedia Commons
+ *   4. Unsplash images    ← last resort
+ *
+ * IMPORTANT: This function NEVER throws. Every provider catches its own
+ * error and falls through to the next. If all four providers fail or are
+ * unconfigured, this returns an empty array []. Callers MUST check
+ * candidates.length === 0 before calling pickUnusedCandidate() on the
+ * result — see module-level comment for why.
+ *
+ * @param {string} query
+ * @param {Object} log
+ * @returns {Promise<AssetRef[]>}
+ */
+async function fetchStandardImageCandidates(query, log) {
+  if (config.assets.pexels.apiKey) {
+    try {
+      const refs = await pexelsProvider.searchImages(
+        query,
+        CANDIDATE_POOL_SIZE,
+      );
+      if (refs.length > 0) {
+        log.info(
+          { query, provider: "pexels", type: "image", count: refs.length },
+          "Image assets found",
+        );
+        return refs;
+      }
+      log.info({ query }, "Pexels images: no results");
+    } catch {
+      log.info({ query }, "Pexels images: no results");
+    }
+  }
+
+  if (config.assets.pixabay.apiKey) {
+    try {
+      const refs = await pixabayProvider.searchImages(
+        query,
+        CANDIDATE_POOL_SIZE,
+      );
+      if (refs.length > 0) {
+        log.info(
+          { query, provider: "pixabay", type: "image", count: refs.length },
+          "Image assets found",
+        );
+        return refs;
+      }
+      log.info({ query }, "Pixabay images: no results");
+    } catch {
+      log.info({ query }, "Pixabay images: no results");
+    }
+  }
+
+  // Wikimedia as general image fallback (before Unsplash)
+  try {
+    const refs = await wikimediaProvider.searchImages(
+      query,
+      CANDIDATE_POOL_SIZE,
+    );
+    if (refs.length > 0) {
+      log.info(
+        { query, provider: "wikimedia", count: refs.length },
+        "Image assets found",
+      );
+      return refs;
+    }
+    log.info({ query }, "Wikimedia: no results");
+  } catch {
+    log.info({ query }, "Wikimedia: no results");
+  }
+
+  if (config.assets.unsplash.accessKey) {
+    try {
+      const refs = await unsplashProvider.searchImages(
+        query,
+        CANDIDATE_POOL_SIZE,
+      );
+      if (refs.length > 0) {
+        log.info(
+          { query, provider: "unsplash", type: "image", count: refs.length },
+          "Image assets found",
+        );
+        return refs;
+      }
+      log.info({ query }, "Unsplash images: no results");
+    } catch (err) {
+      // FIX: previously this re-threw, which crashed the entire job since
+      // Unsplash is last in the chain and had nowhere to fall through to.
+      // Now it matches every other provider in this chain: log and fall
+      // through. A single provider being unreachable (DNS failure, rate
+      // limit, outage) should never kill scenes that have nothing to do
+      // with it.
+      log.info({ query, err: err.message }, "Unsplash images: no results");
+    }
+  }
+
+  // All providers exhausted or unconfigured — return [] instead of throwing.
+  // fetchSceneAssets has placeholder fallback logic for exactly this case;
+  // let it degrade gracefully rather than crashing the whole job.
+  log.warn(
+    { query },
+    "All image providers returned no results or are unconfigured",
+  );
+  return [];
+}
+
+// Keep fetchImageCandidates as an alias for standard chain (used by stock strategy)
+const fetchImageCandidates = fetchStandardImageCandidates;
+
+/**
+ * Full provider chain: try videos first, fall back to images.
+ * Never throws (relies on fetchVideoCandidates / fetchImageCandidates,
+ * neither of which throw). Returns [] if everything fails.
+ */
+async function fetchAssetCandidates(query, log) {
+  const hasPexels = !!config.assets.pexels.apiKey;
+  const hasPixabay = !!config.assets.pixabay.apiKey;
+  const hasUnsplash = !!config.assets.unsplash.accessKey;
+
+  if (!hasPexels && !hasPixabay && !hasUnsplash) {
+    log.warn({ query }, "No asset providers configured — returning empty candidate list");
+    return [];
+  }
+
+  const videos = await fetchVideoCandidates(query, log);
+  if (videos.length > 0) return videos;
+
+  log.info({ query }, "No videos found — falling back to images");
+  return fetchImageCandidates(query, log);
+}
+
+// ─── De-duplication ───────────────────────────────────────────────────────────
+
+function pickUnusedCandidate(candidates, usedIds) {
+  const fresh = candidates.find(
+    (ref) => !usedIds.has(`${ref.provider}:${ref.providerId}`),
+  );
+  return fresh || candidates[0];
+}
+
+// ─── Downloader ───────────────────────────────────────────────────────────────
+
+/**
+ * Downloads an asset from a URL to a local file.
+ *
+ * Three fixes over the naive implementation:
+ *
+ * 1. responseType: 'stream' + manual timeout on the STREAM (not just connection).
+ *    axios `timeout` only covers the initial connection handshake.
+ *    We add a hard kill timer that destroys the stream if the total download
+ *    takes longer than DOWNLOAD_TIMEOUT_MS.
+ *
+ * 2. response.data error forwarded to reject.
+ *    If the TCP connection drops mid-download, response.data emits 'error'.
+ *    Without this handler the promise hangs forever.
+ *
+ * 3. Explicit writer.close() before resolving.
+ *    On Windows, fs.createWriteStream sometimes buffers data after 'finish'
+ *    is emitted before flushing to disk. close() guarantees the file is
+ *    fully flushed and the handle released before FFmpeg tries to read it.
+ *
+ * @param {string} url
+ * @param {string} destPath
+ * @param {Object} log
+ * @param {number} [timeoutMs=60000]
+ */
+const DOWNLOAD_TIMEOUT_MS = 60000; // 60s — enough for a 100MB video on a slow connection
+
+async function downloadAsset(
+  url,
+  destPath,
+  log,
+  timeoutMs = DOWNLOAD_TIMEOUT_MS,
+  provider = null, // Optional provider for special handling (e.g., 'wikimedia')
+) {
+  log.debug({ url, destPath, provider }, "Downloading asset");
+
+  // Create axios config with proper headers
+  const axiosConfig = {
+    responseType: "stream",
+    timeout: 10000, // connection + first-byte timeout only
+    headers: {},
+  };
+
+  // Add User-Agent header for Wikimedia downloads to avoid 403 Forbidden
+  // This is critical: Wikimedia blocks requests without User-Agent
+  if (provider === 'wikimedia' || url.includes('wikimedia.org')) {
+    axiosConfig.headers['User-Agent'] = 'VideoProductionOS/1.0 (contact@sisayshimelash@gmail.com)';
+  }
+
+  const response = await axios.get(url, axiosConfig);
+
+  await new Promise((resolve, reject) => {
+    const writer = fs.createWriteStream(destPath);
+    let settled = false;
+
+    function done(err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      if (err) {
+        // Clean up partial file on failure
+        writer.destroy();
+        try {
+          fs.unlinkSync(destPath);
+        } catch {
+          /* ignore */
+        }
+        reject(err);
+      } else {
+        resolve();
+      }
+    }
+
+    // Hard kill timer — fires if the full download takes too long
+    const killTimer = setTimeout(() => {
+      response.data.destroy();
+      done(new Error(`Download timed out after ${timeoutMs / 1000}s: ${url}`));
+    }, timeoutMs);
+
+    // Forward stream errors to reject — without this, mid-stream TCP drops hang forever
+    response.data.on("error", (err) => done(err));
+    writer.on("error", (err) => done(err));
+
+    writer.on("finish", () => {
+      // close() flushes OS buffers and releases the file handle before we resolve.
+      // Critical on Windows where 'finish' fires before the handle is released.
+      writer.close((err) => {
+        if (err) return done(err);
+        done(null);
+      });
+    });
+
+    response.data.pipe(writer);
+  });
+
+  // Verify the file was actually written and has content
+  const stat = fs.statSync(destPath);
+  if (stat.size === 0) {
+    fs.unlinkSync(destPath);
+    throw new AssetFetchError(`Downloaded file is empty: ${url}`);
+  }
+
+  log.info({ destPath, bytes: stat.size }, "Asset downloaded");
+}
+
+// ─── Per-scene asset resolver ─────────────────────────────────────────────────
+
+/**
+ * Resolves the asset for a single scene using its visual contract.
+ *
+ * Strategy routing:
+ *   'primitive'  → returns primitive marker, no download
+ *   'image_pan'  → fetches still image only (no video attempt)
+ *   'stock'      → tries video first, falls back to image
+ *
+ * @param {Object}    scene
+ * @param {string}    jobId
+ * @param {Set}       usedIds
+ * @param {Object}    log
+ * @returns {Promise<AssetRef[]>}
+ */
+async function fetchSceneAssets(scene, jobId, usedIds, log) {
+  const sceneLog = log.child({ sceneIndex: scene.index });
+  const strategy = resolveAssetStrategy(scene);
+  const contract = scene.visualContract;
+
+  // Initialize tracking object for this scene (Task 2)
+  const sceneTracking = {
+    index: scene.index,
+    provider: null,
+    entities: [],
+    fallbackReason: null,
+  };
+
+  sceneLog.info(
+    {
+      strategy,
+      primitive: contract?.visualPrimitive,
+      emotionalPeak: contract?.emotionalPeak,
+      hasEntityDetection: !!scene.entityDetection,
+      entityCount: scene.entityDetection?.entities?.length || 0,
+    },
+    "Asset strategy resolved",
+  );
+
+  // ── ENTITY-AWARE ROUTING: Check for detected entities (REQ-4.1, REQ-4.2, REQ-4.3) ──
+  const entityDetection = scene.entityDetection;
+
+  sceneLog.info(
+    {
+      hasEntityDetection: !!entityDetection,
+      entityCount: entityDetection?.entities?.length || 0,
+      entityNames: entityDetection?.entities?.map(e => e.name) || [],
+    },
+    "Entity detection status for this scene"
+  );
+
+  if (entityDetection && entityDetection.entities && entityDetection.entities.length > 0) {
+    // Track entities for this scene (Task 2)
+    sceneTracking.entities = entityDetection.entities.map(e => e.name);
+
+    sceneLog.info(
+      { entityCount: entityDetection.entities.length },
+      "Detected entities - attempting Wikimedia search before stock providers"
+    );
+
+    // Initialize entity cache for this job (REQ-6.2, REQ-6.4, REQ-8.3)
+    const cacheFilePath = path.join(config.storage.jobs, jobId, "entity-cache.json");
+    const entityCache = new EntityCacheService(cacheFilePath, sceneLog);
+
+    // Try Wikimedia for each detected entity (REQ-2.1, REQ-4.1)
+    for (const entity of entityDetection.entities) {
+      try {
+        // Add 500ms delay between entity searches to avoid 429 rate limit errors
+        if (entityDetection.entities.indexOf(entity) > 0) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+
+        sceneLog.info(
+          { entityName: entity.name, entityType: entity.type, confidence: entity.confidence },
+          "Checking entity image cache"
+        );
+
+        // ── CACHE CHECK: Before calling Wikimedia API (REQ-6.4, REQ-8.3) ──
+        let cachedImage = null;
+        let fromCache = false;
+
+        try {
+          cachedImage = await entityCache.getEntityImage(entity.name);
+          if (cachedImage) {
+            fromCache = true;
+            sceneLog.info(
+              { entityName: entity.name, url: cachedImage.url },
+              "Cache hit - using cached entity image URL (7-day TTL)"
+            );
+          }
+        } catch (cacheErr) {
+          // If cache retrieval fails, log warning but continue with API call (REQ-6.4 error handling)
+          sceneLog.warn(
+            { entityName: entity.name, cacheError: cacheErr.message },
+            "Cache retrieval failed - proceeding with Wikimedia API call"
+          );
+        }
+
+        // Use cached image if available (REQ-6.4)
+        let candidates;
+        if (fromCache) {
+          // Convert cached image to candidates format for download (REQ-6.4)
+          candidates = [{
+            type: "image",
+            provider: cachedImage.provider || "wikimedia",
+            providerId: cachedImage.providerId || entity.name.replace(/\s+/g, "_"),
+            url: cachedImage.url,
+            width: cachedImage.width,
+            height: cachedImage.height,
+            attribution: cachedImage.attribution,
+            author: cachedImage.author,
+            licenseType: cachedImage.licenseType,
+            entityName: entity.name,
+            entityType: entity.type,
+            cachedAt: cachedImage.cachedAt,
+            expiresAt: cachedImage.expiresAt,
+          }];
+        } else {
+          // Cache miss - search Wikimedia (REQ-2.1, REQ-8.3)
+          sceneLog.info(
+            { entityName: entity.name },
+            "Cache miss - searching Wikimedia Commons API"
+          );
+
+          candidates = await wikimediaProvider.searchImagesByEntity(
+            entity,
+            scene.text, // Pass scene narration as context (REQ-2.1)
+            CANDIDATE_POOL_SIZE,
+            sceneLog
+          );
+        }
+
+        if (candidates.length > 0) {
+          // Success! Download the Wikimedia image (REQ-4.1)
+          const assetDir = path.join(config.storage.jobs, jobId, "assets");
+          fs.mkdirSync(assetDir, { recursive: true });
+
+          const chosen = pickUnusedCandidate(candidates, usedIds);
+          const chosenKey = `${chosen.provider}:${chosen.providerId}`;
+          usedIds.add(chosenKey);
+
+          // Track provider for this scene (Task 2)
+          sceneTracking.provider = chosen.provider;
+
+          const localPath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
+          await downloadAsset(chosen.url, localPath, sceneLog, DOWNLOAD_TIMEOUT_MS, chosen.provider);
+
+          // ── CACHE WRITE: Store successful mapping with 7-day TTL (REQ-6.2, REQ-6.4, REQ-8.3) ──
+          if (!fromCache) {
+            try {
+              await entityCache.setEntityImage(entity.name, {
+                url: chosen.url,
+                providerId: chosen.providerId,
+                provider: chosen.provider,
+                attribution: chosen.attribution,
+                author: chosen.author,
+                licenseType: chosen.licenseType,
+                width: chosen.width,
+                height: chosen.height,
+              });
+              sceneLog.info(
+                { entityName: entity.name, cacheKey: entity.name },
+                "Entity→image mapping cached with 7-day TTL"
+              );
+            } catch (cacheWriteErr) {
+              // If cache write fails, log warning but don't fail the video (REQ-6.4 error handling)
+              sceneLog.warn(
+                { entityName: entity.name, cacheError: cacheWriteErr.message },
+                "Failed to cache entity→image mapping - continuing anyway"
+              );
+            }
+          }
+
+          sceneLog.info(
+            {
+              entityName: entity.name,
+              entityType: entity.type,
+              provider: chosen.provider,
+              providerId: chosen.providerId,
+              attribution: chosen.attribution,
+              fromCache,
+              cacheTimings: fromCache ? "~50ms cache" : "~1500ms API call",
+            },
+            "Entity image downloaded from Wikimedia"
+          );
+
+          // Return with entity metadata and attribution (REQ-7.1, REQ-7.2, REQ-7.3, REQ-7.4, REQ-8.2)
+          return [{
+            ...chosen,
+            localPath,
+            entitySource: true,      // Flag this as an entity-sourced image (REQ-4.4)
+            entityName: entity.name,
+            entityType: entity.type,
+            // Attribution fields for legal compliance and metadata tracking
+            author: chosen.author,                                              // REQ-7.1
+            licenseType: chosen.licenseType,                                    // REQ-7.1
+            sourceUrl: `https://commons.wikimedia.org/wiki/File:${chosen.providerId}`, // REQ-7.2
+            // Attribution string already set by wikimedia provider (REQ-7.1, REQ-7.3)
+            // Format: "Author / Wikimedia Commons (License)"
+            fromCache,  // Track whether this came from cache (REQ-10.2)
+            sceneTracking,  // Add tracking metadata (Task 2)
+          }];
+        }
+
+        sceneLog.info(
+          { entityName: entity.name },
+          "Wikimedia returned no suitable images for entity - trying next entity"
+        );
+
+      } catch (err) {
+        sceneLog.warn(
+          { entityName: entity.name, error: err.message },
+          "Wikimedia search failed for entity - trying next entity or fallback"
+        );
+
+        // Cache the failed lookup to avoid retrying in same job (REQ-6.2, REQ-8.3)
+        try {
+          await entityCache.setEntitySearchFailed(entity.name);
+        } catch (cacheErr) {
+          sceneLog.debug(
+            { entityName: entity.name, cacheError: cacheErr.message },
+            "Failed to cache failed entity search - continuing"
+          );
+        }
+      }
+    }
+
+    // All entities tried, none succeeded - fall back to stock providers (REQ-4.1, REQ-4.2)
+    sceneLog.info(
+      { entityCount: entityDetection.entities.length },
+      "No Wikimedia images found for any detected entity - falling back to stock providers"
+    );
+
+    // ── FALLBACK CHAIN: Try stock providers when Wikimedia fails ─────────────────
+    // Step 2-4: Try Pexels, then Pixabay, then primitive placeholder (REQ-4.1, 4.2, 4.3)
+    const assetDir = path.join(config.storage.jobs, jobId, "assets");
+    fs.mkdirSync(assetDir, { recursive: true });
+
+    // Use scene's visual prompt or search keywords as fallback query (REQ-4.1)
+    // If no entities were found, enhance the query with niche-specific terms
+    let fallbackQuery = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+
+    // If entity detection returned 0 results, enhance query with niche detection
+    if (entityDetection.entities.length === 0) {
+      fallbackQuery = enhanceFallbackQueryWithNicheTerms(fallbackQuery, scene.text);
+      sceneLog.debug(
+        { originalQuery: contract?.assetFallback?.searchKeywords || scene.visualPrompt, enhancedQuery: fallbackQuery },
+        "Enhanced fallback query with niche-specific terms"
+      );
+    }
+
+    sceneLog.info({ query: fallbackQuery }, "Attempting Pexels/Pixabay fallback");
+
+    // Try stock providers with error handling for each step (REQ-4.2, 4.3)
+    // fetchAssetCandidates never throws — it returns [] if everything fails.
+    const candidates = await fetchAssetCandidates(fallbackQuery, sceneLog);
+
+    if (candidates.length > 0) {
+      const chosen = pickUnusedCandidate(candidates, usedIds);
+      const chosenKey = `${chosen.provider}:${chosen.providerId}`;
+      usedIds.add(chosenKey);
+
+      const ext = chosen.type === "video" ? "mp4" : "jpg";
+      const localPath = path.join(assetDir, `scene_${scene.index}_0.${ext}`);
+
+      try {
+        await downloadAsset(chosen.url, localPath, sceneLog);
+
+        sceneLog.info(
+          {
+            fallbackSource: "stock_provider",
+            provider: chosen.provider,
+            providerId: chosen.providerId,
+            type: chosen.type,
+            source: "stock",  // Track source (REQ-4.4)
+          },
+          "Stock provider fallback successful after Wikimedia failure"
+        );
+
+        return [{
+          ...chosen,
+          localPath,
+          source: "stock",  // Add source tracking (REQ-4.4)
+          fallbackReason: "wikimedia_no_results",
+          sceneTracking: { ...sceneTracking, provider: chosen.provider, fallbackReason: "wikimedia_search_returned_0_results" },
+        }];
+      } catch (downloadErr) {
+        sceneLog.warn(
+          { err: downloadErr.message, provider: chosen.provider },
+          "Stock provider download failed - trying image-only fallback"
+        );
+
+        // Step 3.5: If video download failed, try image fallback
+        if (chosen.type === "video") {
+          // fetchStandardImageCandidates never throws — returns [] at worst.
+          const imageCandidates = await fetchStandardImageCandidates(
+            fallbackQuery,
+            sceneLog,
+          );
+
+          if (imageCandidates.length > 0) {
+            const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
+            const imageKey = `${imageChosen.provider}:${imageChosen.providerId}`;
+            usedIds.add(imageKey);
+
+            const imagePath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
+
+            try {
+              await downloadAsset(imageChosen.url, imagePath, sceneLog);
+
+              sceneLog.info(
+                {
+                  fallbackSource: "stock_provider_image",
+                  provider: imageChosen.provider,
+                  source: "stock",
+                },
+                "Stock image fallback successful"
+              );
+
+              return [{
+                ...imageChosen,
+                localPath: imagePath,
+                source: "stock",  // Track source (REQ-4.4)
+                fallbackReason: "wikimedia_no_results_then_video_failed",
+                sceneTracking: { ...sceneTracking, provider: imageChosen.provider, fallbackReason: "wikimedia_search_returned_0_results" },
+              }];
+            } catch (imageFallbackErr) {
+              sceneLog.warn(
+                { err: imageFallbackErr.message },
+                "Image fallback also failed - proceeding to primitive placeholder"
+              );
+            }
+          } else {
+            sceneLog.warn(
+              { query: fallbackQuery },
+              "Image fallback returned no candidates - proceeding to primitive placeholder"
+            );
+          }
+        }
+      }
+    } else {
+      sceneLog.warn(
+        { query: fallbackQuery },
+        "Stock provider search returned no candidates - using primitive placeholder"
+      );
+    }
+
+    // Step 5: Final fallback - use primitive placeholder (REQ-4.3)
+    sceneLog.error(
+      { fallbackChain: "wikimedia → stock → primitive" },
+      "All fallback attempts exhausted - using primitive placeholder"
+    );
+
+    return [
+      {
+        ...buildPlaceholderAsset(scene, fallbackQuery, "all_providers_failed"),
+        sceneTracking: { ...sceneTracking, provider: "primitive", fallbackReason: "all_providers_failed" },
+      },
+    ];
+  }
+
+  // ── PRIMITIVE: fetch background asset + return primitive ────────────────
+  if (strategy === "primitive") {
+    sceneLog.info(
+      { primitive: contract.visualPrimitive },
+      "Using graphic primitive with background asset",
+    );
+
+    const primitiveAsset = buildPrimitiveAsset(scene);
+
+    // Also fetch a stock video/image for the background
+    const assetDir = path.join(config.storage.jobs, jobId, "assets");
+    fs.mkdirSync(assetDir, { recursive: true });
+
+    const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+    sceneLog.info({ query }, "Fetching background asset for primitive overlay");
+
+    // fetchAssetCandidates never throws — returns [] at worst.
+    const candidates = await fetchAssetCandidates(query, sceneLog);
+
+    if (candidates.length === 0) {
+      sceneLog.warn(
+        { query },
+        "No background candidates found — using primitive only",
+      );
+      return [primitiveAsset];
+    }
+
+    const chosen = pickUnusedCandidate(candidates, usedIds);
+    const chosenKey = `${chosen.provider}:${chosen.providerId}`;
+    usedIds.add(chosenKey);
+
+    const ext = chosen.type === "video" ? "mp4" : "jpg";
+    const localPath = path.join(assetDir, `scene_${scene.index}_bg.${ext}`);
+
+    try {
+      await downloadAsset(chosen.url, localPath, sceneLog);
+      sceneLog.info(
+        { query, provider: chosen.provider, type: chosen.type },
+        "Background asset downloaded for primitive",
+      );
+
+      // Return primitive asset FIRST, then background asset
+      return [primitiveAsset, { ...chosen, localPath }];
+    } catch (err) {
+      sceneLog.warn({ err: err.message }, "Failed to fetch background — using primitive only");
+      return [primitiveAsset];
+    }
+  }
+
+  const assetDir = path.join(config.storage.jobs, jobId, "assets");
+  fs.mkdirSync(assetDir, { recursive: true });
+
+  // Use contract's searchKeywords if available, else fall back to visualPrompt
+  const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+
+  // ── IMAGE_PAN: Wikimedia-first historical image fetch ────────────────────
+  if (strategy === "image_pan") {
+    sceneLog.info(
+      { query },
+      "Image pan strategy — fetching historical image (Wikimedia-first)",
+    );
+
+    // fetchHistoricalImageCandidates never throws — returns [] at worst.
+    const candidates = await fetchHistoricalImageCandidates(query, sceneLog);
+
+    if (candidates.length === 0) {
+      sceneLog.error(
+        { query },
+        "No historical image candidates found — using primitive placeholder",
+      );
+      return [buildPlaceholderAsset(scene, query, "image_pan_no_candidates")];
+    }
+
+    const chosen = pickUnusedCandidate(candidates, usedIds);
+    const chosenKey = `${chosen.provider}:${chosen.providerId}`;
+    usedIds.add(chosenKey);
+
+    const localPath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
+
+    try {
+      await downloadAsset(chosen.url, localPath, sceneLog);
+
+      sceneLog.info(
+        { query, provider: chosen.provider, providerId: chosen.providerId },
+        "Historical image downloaded for Ken Burns effect",
+      );
+      return [{ ...chosen, localPath, panEffect: true }];
+    } catch (err) {
+      sceneLog.error(
+        { err: err.message, query },
+        "Historical image download failed — using primitive placeholder",
+      );
+      return [buildPlaceholderAsset(scene, query, "image_pan_download_failed")];
+    }
+  }
+
+  // ── STOCK: video first, image fallback ───────────────────────────────────
+  sceneLog.info({ query }, "Stock strategy — fetching video or image");
+
+  // fetchAssetCandidates never throws — returns [] at worst.
+  const candidates = await fetchAssetCandidates(query, sceneLog);
+
+  if (candidates.length === 0) {
+    sceneLog.error(
+      { query },
+      "No stock candidates found across any provider — using primitive placeholder",
+    );
+    return [buildPlaceholderAsset(scene, query, "stock_no_candidates")];
+  }
+
+  const chosen = pickUnusedCandidate(candidates, usedIds);
+  const chosenKey = `${chosen.provider}:${chosen.providerId}`;
+
+  if (usedIds.has(chosenKey)) {
+    sceneLog.warn(
+      { chosenId: chosen.providerId },
+      "All candidates used — reusing",
+    );
+  }
+  usedIds.add(chosenKey);
+
+  const ext = chosen.type === "video" ? "mp4" : "jpg";
+  const localPath = path.join(assetDir, `scene_${scene.index}_0.${ext}`);
+
+  // Attempt download — if video download fails/hangs, fall back to image
+  try {
+    await downloadAsset(chosen.url, localPath, sceneLog);
+    sceneLog.info(
+      {
+        query,
+        providerId: chosen.providerId,
+        provider: chosen.provider,
+        type: chosen.type,
+      },
+      "Asset downloaded",
+    );
+    return [{ ...chosen, localPath }];
+  } catch (downloadErr) {
+    sceneLog.warn(
+      {
+        err: downloadErr.message,
+        type: chosen.type,
+        provider: chosen.provider,
+      },
+      "Asset download failed — trying image fallback",
+    );
+
+    // If it was a video that failed, try fetching an image instead
+    if (chosen.type === "video") {
+      // fetchStandardImageCandidates never throws — returns [] at worst.
+      const imageCandidates = await fetchStandardImageCandidates(
+        query,
+        sceneLog,
+      );
+
+      if (imageCandidates.length === 0) {
+        sceneLog.error(
+          { query },
+          "Image fallback returned no candidates — scene will use primitive placeholder",
+        );
+        return [buildPlaceholderAsset(scene, query, "video_failed_no_image_candidates")];
+      }
+
+      const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
+      const imageKey = `${imageChosen.provider}:${imageChosen.providerId}`;
+      usedIds.add(imageKey);
+
+      const imagePath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
+
+      try {
+        await downloadAsset(imageChosen.url, imagePath, sceneLog);
+
+        sceneLog.info(
+          {
+            query,
+            provider: imageChosen.provider,
+            providerId: imageChosen.providerId,
+          },
+          "Image fallback downloaded successfully",
+        );
+        return [{ ...imageChosen, localPath: imagePath }];
+      } catch (fallbackErr) {
+        sceneLog.error(
+          { err: fallbackErr.message },
+          "Image fallback also failed — scene will use primitive placeholder",
+        );
+        // Return a primitive placeholder so the pipeline doesn't crash
+        return [buildPlaceholderAsset(scene, query, "video_and_image_download_failed")];
+      }
+    }
+
+    // Non-video download failed — also fall back to placeholder
+    sceneLog.error(
+      { err: downloadErr.message },
+      "Download failed — using placeholder",
+    );
+    return [buildPlaceholderAsset(scene, query, "download_failed")];
+  }
+}
+
+// ─── All scenes ───────────────────────────────────────────────────────────────
+
+/**
+ * Fetches assets for all scenes sequentially.
+ *
+ * fetchSceneAssets() never throws under normal failure conditions — every
+ * provider failure, empty result set, or download failure degrades to a
+ * quote_card placeholder for that single scene. A scene that needed a
+ * placeholder still allows the rest of the job to complete normally.
+ *
+ * If fetchSceneAssets() throws for a reason OUTSIDE the handled cases
+ * above (e.g. a programming error, disk full, etc.), that error is still
+ * allowed to propagate here — this loop does not blanket-swallow
+ * unexpected errors, only the specific "no assets found" failure mode
+ * that previously had no graceful path.
+ */
+async function fetchAllSceneAssets(scenes, jobId, log, onProgress) {
+  const usedIds = new Set();
+  const updatedScenes = [];
+
+  // Summary counters for logging
+  const counts = { primitive: 0, image_pan: 0, stock: 0 };
+  let placeholderCount = 0;
+
+  for (let i = 0; i < scenes.length; i++) {
+    const scene = scenes[i];
+    const strategy = resolveAssetStrategy(scene);
+    counts[strategy] = (counts[strategy] || 0) + 1;
+
+    log.info(
+      { sceneIndex: scene.index, total: scenes.length, strategy },
+      `Processing scene ${i + 1}/${scenes.length}`,
+    );
+
+    const assets = await fetchSceneAssets(scene, jobId, usedIds, log);
+
+    const usedPlaceholder = assets.some(
+      (a) => a.type === "primitive" && a.primitive === "quote_card" && a.fallbackReason,
+    );
+    if (usedPlaceholder) {
+      placeholderCount += 1;
+      log.warn(
+        { sceneIndex: scene.index },
+        "Scene used a placeholder asset instead of a fetched image/video",
+      );
+    }
+
+    updatedScenes.push({ ...scene, assets });
+
+    if (onProgress) {
+      onProgress({
+        stage: "fetching_assets",
+        percent: Math.round(((i + 1) / scenes.length) * 100),
+        message: `Scene ${i + 1}/${scenes.length} — ${strategy}`,
+      });
+    }
+  }
+
+  log.info(
+    { ...counts, placeholderCount },
+    "Asset routing complete",
+  );
+  return updatedScenes;
+}
+
+module.exports = {
+  fetchSceneAssets,
+  fetchAllSceneAssets,
+  resolveAssetStrategy,
+};

@@ -1,0 +1,232 @@
+"use strict";
+
+const logger = require("../lib/logger");
+const config = require("../config");
+const jobManager = require("./job.manager");
+const { parseScript } = require("../services/parser/parser.service");
+const { enrichScenesWithGemini } = require("../services/parser/gemini.service");
+const {
+  batchDetectEntities,
+} = require("../services/entity/entity-detector.service");
+const {
+  fetchAllSceneAssets,
+} = require("../services/resource/resource.service");
+const { generateAllSceneAudio } = require("../services/tts/tts.service");
+const { renderVideo } = require("../services/video/video.service");
+
+/**
+ * Pipeline Orchestrator — AUDIO-FIRST ARCHITECTURE
+ *
+ * Stage flow:
+ *   CREATED → PARSING → GENERATING_VOICE → FETCHING_ASSETS → RENDERING → COMPLETE
+ *
+ * PARSING stage (expanded):
+ *   1. parseScript()             — split script into scenes, build local visual prompts
+ *   2. enrichScenesWithGemini()  — ONE Gemini call replaces all visualPrompts with
+ *                                  context-aware queries (falls back silently if unavailable)
+ *   3. batchDetectEntities()     — Detect named entities (people, places, orgs, events) in scenes
+ *                                  to enable intelligent Wikimedia Commons routing
+ *
+ * GENERATING_VOICE stage (NEW POSITION):
+ *   1. Generate TTS audio for all scenes
+ *   2. Extract ACTUAL duration from each audio file using ffprobe
+ *   3. Store actualDuration in each scene (this becomes the source of truth)
+ *
+ * FETCHING_ASSETS stage:
+ *   - Fetches visual assets knowing the exact duration needed
+ *   - Can optimize asset selection based on actualDuration
+ *   - Routes entity scenes to Wikimedia Commons for real images
+ *
+ * RENDERING stage:
+ *   - Renders SILENT video clips using scene.actualDuration
+ *   - Assembles final video by muxing silent clips with audio
+ *   - Perfect sync because video frames = actualDuration × fps
+ */
+async function runPipeline(jobId) {
+  const log = logger.child({ jobId });
+  log.info("Pipeline started");
+
+  // --- Stage 1: PARSING + PROMPT ENRICHMENT ---
+  try {
+    const job = jobManager.transitionJob(jobId, "PARSING", {
+      progress: { stage: "parsing", percent: 0, message: "Parsing script..." },
+    });
+
+    // Step 1a: Parse script into scenes with local visual prompts
+    const manifest = parseScript(job.script);
+    log.info({ sceneCount: manifest.scenes.length }, "Script parsed");
+
+    jobManager.updateProgress(jobId, {
+      stage: "parsing",
+      percent: 40,
+      message: "Generating visual search queries...",
+    });
+
+    // Step 1b: Enrich all scene visual prompts in one Gemini call
+    // Falls back to local prompts silently if Gemini is unavailable
+    const enrichedScenes = await enrichScenesWithGemini(
+      job.script,
+      manifest.scenes,
+      config.gemini?.apiKey || "",
+      log,
+    );
+
+    jobManager.updateProgress(jobId, {
+      stage: "parsing",
+      percent: 70,
+      message: "Detecting named entities...",
+    });
+
+    // Step 1c: Entity detection pass - identify real entities (people, places, orgs, events)
+    // This enables intelligent routing to Wikimedia Commons for actual images
+    // CRITICAL: Entity detection must never fail the pipeline - graceful degradation to stock providers
+    let scenesWithEntities;
+    try {
+      const startEntityDetection = Date.now();
+      scenesWithEntities = await batchDetectEntities(
+        enrichedScenes,
+        job.script,
+        log,
+      );
+      const entityDetectionTime = Date.now() - startEntityDetection;
+
+      // Count detected entities for logging
+      const totalEntities = scenesWithEntities.reduce((sum, scene) => {
+        return sum + (scene.entityDetection?.entities?.length || 0);
+      }, 0);
+
+      log.info(
+        {
+          sceneCount: scenesWithEntities.length,
+          totalEntities,
+          timeMs: entityDetectionTime,
+          avgPerScene: Math.round(entityDetectionTime / scenesWithEntities.length),
+        },
+        "Entity detection phase completed"
+      );
+    } catch (err) {
+      // Entity detection failed - set empty entityDetection and continue with stock providers
+      log.warn(
+        {
+          err: err.message,
+          stack: err.stack,
+          sceneCount: enrichedScenes.length,
+        },
+        "Entity detection failed - continuing with stock providers"
+      );
+
+      // Attach empty entityDetection to all scenes to indicate no entities found
+      scenesWithEntities = enrichedScenes.map((scene) => ({
+        ...scene,
+        entityDetection: {
+          entities: [],
+          detectionTimeMs: 0,
+          cached: false,
+          error: err.message,
+        },
+      }));
+    }
+
+    jobManager.transitionJob(jobId, "GENERATING_VOICE", {
+      scenes: scenesWithEntities,
+      progress: {
+        stage: "generating_voice",
+        percent: 0,
+        message: "Generating narration...",
+      },
+    });
+  } catch (err) {
+    log.error({ err }, "Pipeline failed at PARSING stage");
+    jobManager.failJob(jobId, err);
+    return;
+  }
+
+  // --- Stage 2: GENERATING VOICE (MOVED BEFORE ASSETS) ---
+  let scenesWithAudio;
+  try {
+    const job = jobManager.getJob(jobId);
+
+    scenesWithAudio = await generateAllSceneAudio(
+      job.scenes,
+      jobId,
+      log,
+      (progress) => jobManager.updateProgress(jobId, progress),
+      job.voiceModel || null,   // per-job voice override from the UI
+    );
+
+    jobManager.transitionJob(jobId, "FETCHING_ASSETS", {
+      scenes: scenesWithAudio,
+      progress: {
+        stage: "fetching_assets",
+        percent: 0,
+        message: "Fetching visual assets...",
+      },
+    });
+  } catch (err) {
+    log.error({ err }, "Pipeline failed at GENERATING_VOICE stage");
+    jobManager.failJob(jobId, err);
+    return;
+  }
+
+  // --- Stage 3: FETCHING ASSETS (NOW AFTER AUDIO) ---
+  let scenesWithAssets;
+  try {
+    scenesWithAssets = await fetchAllSceneAssets(
+      scenesWithAudio,
+      jobId,
+      log,
+      (progress) => jobManager.updateProgress(jobId, progress),
+    );
+
+    jobManager.transitionJob(jobId, "RENDERING", {
+      scenes: scenesWithAssets,
+      progress: {
+        stage: "rendering",
+        percent: 0,
+        message: "Rendering video...",
+      },
+    });
+  } catch (err) {
+    log.error({ err }, "Pipeline failed at FETCHING_ASSETS stage");
+    jobManager.failJob(jobId, err);
+    return;
+  }
+
+  // --- Stage 4: RENDERING ---
+  try {
+    const outputPath = await renderVideo(
+      scenesWithAssets,
+      jobId,
+      log,
+      (progress) => jobManager.updateProgress(jobId, progress),
+    );
+
+    // Extract and store attribution metadata for legal compliance (REQ-7.1, REQ-7.2, REQ-7.3, REQ-7.4)
+    const assetAttribution = jobManager.extractAssetAttribution(scenesWithAssets);
+    
+    // Build resource usage summary for resource visualization (Task 2)
+    const resourceUsageSummary = jobManager.buildResourceUsageSummary(scenesWithAssets);
+    
+    jobManager.transitionJob(jobId, "COMPLETE", {
+      outputPath,
+      scenes: scenesWithAssets,
+      assetAttribution,  // Store attribution metadata for final video output (REQ-7.4)
+      resourceUsageSummary,  // Store resource usage summary for frontend visualization (Task 2)
+      progress: { stage: "complete", percent: 100, message: "Video ready!" },
+    });
+
+    log.info(
+      { 
+        outputPath, 
+        wikimediaImagesCount: assetAttribution.length,
+        resourceUsageSummary,  // Log resource usage summary (Task 2)
+      }, 
+      "Pipeline complete"
+    );
+  } catch (err) {
+    log.error({ err }, "Pipeline failed at RENDERING stage");
+    jobManager.failJob(jobId, err);
+  }
+}
+
+module.exports = { runPipeline };

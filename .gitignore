@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+.env.local
+
+# Runtime storage — never commit generated assets or job state
+server/storage/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Editor
+.vscode/settings.json
+.idea/
