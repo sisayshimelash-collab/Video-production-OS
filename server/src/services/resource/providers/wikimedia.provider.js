@@ -32,7 +32,7 @@ const { AssetFetchError } = require('../../../lib/errors');
 const API_BASE   = 'https://commons.wikimedia.org/w/api.php';
 const THUMB_W    = 1920; // Request thumbnail at output width
 const MIN_WIDTH  = 1200; // Minimum source width (relaxed from 1920 for better Wikimedia coverage)
-const TIMEOUT_MS = 10000; // 10-second timeout on ALL Wikimedia requests (reduced from 12s to prevent hangs on DNS failures)
+const TIMEOUT_MS = 30000; // 30-second timeout for slow connections (increased from 10s)
 const REQUEST_DELAY_MS = 500; // 500ms between requests to avoid rate limiting (429 errors)
 
 // User-Agent header required by Wikimedia Commons to avoid 403 Forbidden on API calls and image downloads

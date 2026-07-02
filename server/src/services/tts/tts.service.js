@@ -67,14 +67,20 @@ async function getAudioDuration(audioPath) {
   });
 }
 
-function loadProvider() {
-  const providerName = config.tts.provider;
-
+/**
+ * Loads a TTS provider by name.
+ * 
+ * @param {string} providerName - Provider name (edge-tts, fish-audio, etc.)
+ * @returns {Object} Provider module with generateAudio function
+ */
+function loadProvider(providerName) {
   switch (providerName) {
     case 'mock':
       return require('./providers/mock.provider');
     case 'edge-tts':
       return require('./providers/edge-tts.provider');
+    case 'fish-audio':
+      return require('./providers/fish-audio.provider');
     case 'elevenlabs':
       return require('./providers/elevenlabs.provider');
     case 'openai':
@@ -84,41 +90,64 @@ function loadProvider() {
   }
 }
 
-let _provider = null;
-function getProvider() {
-  if (!_provider) {
-    _provider = loadProvider();
-    logger.info({ provider: config.tts.provider }, 'TTS provider loaded');
+const _providerCache = {};
+
+/**
+ * Gets a provider instance (cached).
+ * 
+ * @param {string} providerName - Provider name
+ * @returns {Object} Provider module
+ */
+function getProvider(providerName) {
+  if (!_providerCache[providerName]) {
+    _providerCache[providerName] = loadProvider(providerName);
+    logger.info({ provider: providerName }, 'TTS provider loaded');
   }
-  return _provider;
+  return _providerCache[providerName];
 }
 
 /**
  * Generates audio for a single scene and extracts its ACTUAL duration.
  *
- * @param {Object}      scene       - Scene object with text and durationHint
- * @param {string}      jobId       - Job ID (for directory path)
- * @param {Object}      log         - Child logger with jobId context
- * @param {string|null} voiceModel  - edge-tts voice override (null = use config default)
- * @param {Object}      modeConfig  - Video mode configuration (optional)
+ * @param {Object}      scene        - Scene object with text and durationHint
+ * @param {string}      jobId        - Job ID (for directory path)
+ * @param {Object}      log          - Child logger with jobId context
+ * @param {string|null} voiceModel   - Voice override (null = use config default)
+ * @param {Object}      modeConfig   - Video mode configuration (optional)
+ * @param {string}      ttsProvider  - TTS provider to use (edge-tts, fish-audio, etc.)
  * @returns {Promise<TtsResult & {actualDuration: number}>}
  */
-async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConfig = null) {
+async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConfig = null, ttsProvider = null) {
   const audioDir = path.join(config.storage.jobs, jobId, 'audio');
   fs.mkdirSync(audioDir, { recursive: true });
 
   const audioPath = path.join(audioDir, `scene_${scene.index}.mp3`);
-  const sceneLog = log.child({ sceneIndex: scene.index, provider: config.tts.provider });
+  
+  // Use job-specific provider or fall back to config default
+  const providerName = ttsProvider || config.tts.provider;
+  const sceneLog = log.child({ sceneIndex: scene.index, provider: providerName });
 
   sceneLog.info({ textLength: scene.text.length }, 'Generating audio');
 
   try {
-    const provider = getProvider();
-    const result = await provider.generateAudio(scene.text, audioPath, {
+    const provider = getProvider(providerName);
+    
+    // Build provider options based on provider type
+    const providerOptions = {
       durationHint: scene.durationHint,
-      voiceModel,
       modeConfig, // Pass mode config to provider
-    });
+    };
+    
+    // Add voiceModel based on provider
+    if (providerName === 'edge-tts' && voiceModel) {
+      // Edge-TTS: Use Edge voice ID (e.g., en-US-BrianNeural)
+      providerOptions.voiceModel = voiceModel;
+    } else if (providerName === 'fish-audio' && voiceModel) {
+      // Fish Audio: Use Fish voice reference_id
+      providerOptions.voiceModel = voiceModel;
+    }
+    
+    const result = await provider.generateAudio(scene.text, audioPath, providerOptions);
 
     const actualDuration = await getAudioDuration(audioPath);
 
@@ -127,8 +156,8 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConf
         estimatedDuration: result.durationSeconds,
         actualDuration,
         wordCount: result.timings.length,
-        voiceModel: voiceModel || config.tts.edgeTts.voice,
-        rate: config.tts.edgeTts.rate,
+        voiceModel: voiceModel || 'default',
+        provider: providerName,
       },
       'Audio generated with actual duration extracted'
     );
@@ -147,23 +176,26 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConf
  * @param {string}      jobId        - Job ID
  * @param {Object}      log          - Child logger
  * @param {Function}    onProgress   - Called after each scene completes
- * @param {string|null} voiceModel   - edge-tts voice override
+ * @param {string|null} voiceModel   - Voice override
  * @param {Object}      modeConfig   - Video mode configuration
+ * @param {string}      ttsProvider  - TTS provider to use
  * @returns {Promise<Scene[]>}
  */
-async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel = null, modeConfig = null) {
+async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel = null, modeConfig = null, ttsProvider = null) {
   const updatedScenes = [];
+  
+  // Use job-specific provider or fall back to config default
+  const providerName = ttsProvider || config.tts.provider;
 
-  // Log voice pacing settings from mode config
-  if (modeConfig?.voice?.pacingMultiplier) {
-    log.info(
-      { 
-        videoMode: modeConfig.id,
-        pacingMultiplier: modeConfig.voice.pacingMultiplier 
-      }, 
-      'Using voice pacing from video mode configuration'
-    );
-  }
+  // Log provider and voice pacing settings
+  log.info(
+    { 
+      provider: providerName,
+      videoMode: modeConfig?.id,
+      pacingMultiplier: modeConfig?.voice?.pacingMultiplier 
+    }, 
+    'Starting audio generation with selected TTS provider'
+  );
 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
@@ -173,8 +205,8 @@ async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel 
       `Generating audio for scene ${i + 1}/${scenes.length}`
     );
 
-    // Pass modeConfig to generateSceneAudio
-    const result = await generateSceneAudio(scene, jobId, log, voiceModel, modeConfig);
+    // Pass provider to generateSceneAudio
+    const result = await generateSceneAudio(scene, jobId, log, voiceModel, modeConfig, providerName);
 
     updatedScenes.push({
       ...scene,

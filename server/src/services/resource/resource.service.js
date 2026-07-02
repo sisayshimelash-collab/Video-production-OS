@@ -190,18 +190,68 @@ function buildPrimitiveAsset(scene) {
 }
 
 /**
- * Builds a quote_card placeholder asset for a scene whose image/video
- * search came back completely empty across every provider. Centralized
- * here so every call site produces an identical, consistent placeholder
- * shape instead of hand-rolling the object inline.
+ * Builds a fallback image asset when specific search fails.
+ * Instead of using a quote_card primitive (black screen), we'll search
+ * for a generic relevant image based on the scene content.
  *
  * @param {Object} scene
  * @param {string} query - The search query that ultimately found nothing
  * @param {string} fallbackReason - Short machine-readable reason code
- * @returns {AssetRef}
+ * @param {Object} log - Logger instance
+ * @returns {Promise<AssetRef|Object>} Generic image asset or quote card as last resort
  */
-function buildPlaceholderAsset(scene, query, fallbackReason = "all_providers_failed") {
-  // Truncate to ~400 characters - the new quote renderer handles up to 500 comfortably
+async function buildFallbackAsset(scene, query, fallbackReason, log) {
+  // Try generic fallback searches based on common themes
+  const genericQueries = [
+    "abstract background",
+    "nature landscape",
+    "technology modern",
+    "business professional",
+    "cinematic scene"
+  ];
+  
+  // Try each generic query
+  for (const genericQuery of genericQueries) {
+    try {
+      const candidates = await fetchStandardImageCandidates(genericQuery, log);
+      if (candidates.length > 0) {
+        const chosen = candidates[0]; // Use first result
+        log.info(
+          { originalQuery: query, fallbackQuery: genericQuery, provider: chosen.provider },
+          "Using generic fallback image instead of black placeholder"
+        );
+        
+        // Download the generic image
+        const localPath = await downloadAsset(
+          chosen.url,
+          chosen.type,
+          chosen.provider,
+          log
+        );
+        
+        return {
+          type: "image",
+          provider: chosen.provider,
+          source: "stock_generic_fallback",
+          localPath,
+          originalUrl: chosen.url,
+          fallbackReason,
+          originalQuery: query,
+          fallbackQuery: genericQuery,
+        };
+      }
+    } catch (err) {
+      // Continue to next generic query
+      log.debug({ genericQuery, err: err.message }, "Generic fallback failed, trying next");
+    }
+  }
+  
+  // If even generic searches fail, return quote card as absolute last resort
+  log.warn(
+    { query, fallbackReason },
+    "All fallback attempts failed - using quote card"
+  );
+  
   const quote = scene.text.length > 400 
     ? scene.text.slice(0, 397) + "..." 
     : scene.text;
@@ -211,7 +261,7 @@ function buildPlaceholderAsset(scene, query, fallbackReason = "all_providers_fai
     primitive: "quote_card",
     componentData: { quote, author: "" },
     fallbackQuery: query,
-    fallbackReason,
+    fallbackReason: `${fallbackReason}_all_generic_failed`,
     source: "primitive",
     localPath: null,
   };
@@ -907,10 +957,11 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       "All fallback attempts exhausted - using primitive placeholder"
     );
 
+    const fallbackAsset = await buildFallbackAsset(scene, fallbackQuery, "all_providers_failed", log);
     return [
       {
-        ...buildPlaceholderAsset(scene, fallbackQuery, "all_providers_failed"),
-        sceneTracking: { ...sceneTracking, provider: "primitive", fallbackReason: "all_providers_failed" },
+        ...fallbackAsset,
+        sceneTracking: { ...sceneTracking, provider: fallbackAsset.provider || "primitive", fallbackReason: "all_providers_failed" },
       },
     ];
   }
@@ -983,9 +1034,9 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     if (candidates.length === 0) {
       sceneLog.error(
         { query },
-        "No historical image candidates found — using primitive placeholder",
+        "No historical image candidates found — using fallback image",
       );
-      return [buildPlaceholderAsset(scene, query, "image_pan_no_candidates")];
+      return [await buildFallbackAsset(scene, query, "image_pan_no_candidates", sceneLog)];
     }
 
     const chosen = pickUnusedCandidate(candidates, usedIds);
@@ -1005,9 +1056,9 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     } catch (err) {
       sceneLog.error(
         { err: err.message, query },
-        "Historical image download failed — using primitive placeholder",
+        "Historical image download failed — using fallback image",
       );
-      return [buildPlaceholderAsset(scene, query, "image_pan_download_failed")];
+      return [await buildFallbackAsset(scene, query, "image_pan_download_failed", sceneLog)];
     }
   }
 
@@ -1020,9 +1071,9 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
   if (candidates.length === 0) {
     sceneLog.error(
       { query },
-      "No stock candidates found across any provider — using primitive placeholder",
+      "No stock candidates found across any provider — using fallback image",
     );
-    return [buildPlaceholderAsset(scene, query, "stock_no_candidates")];
+    return [await buildFallbackAsset(scene, query, "stock_no_candidates", sceneLog)];
   }
 
   const chosen = pickUnusedCandidate(candidates, usedIds);
@@ -1073,9 +1124,9 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       if (imageCandidates.length === 0) {
         sceneLog.error(
           { query },
-          "Image fallback returned no candidates — scene will use primitive placeholder",
+          "Image fallback returned no candidates — using fallback image",
         );
-        return [buildPlaceholderAsset(scene, query, "video_failed_no_image_candidates")];
+        return [await buildFallbackAsset(scene, query, "video_failed_no_image_candidates", sceneLog)];
       }
 
       const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
@@ -1099,19 +1150,19 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       } catch (fallbackErr) {
         sceneLog.error(
           { err: fallbackErr.message },
-          "Image fallback also failed — scene will use primitive placeholder",
+          "Image fallback also failed — using fallback image",
         );
-        // Return a primitive placeholder so the pipeline doesn't crash
-        return [buildPlaceholderAsset(scene, query, "video_and_image_download_failed")];
+        // Return a fallback image so the pipeline doesn't crash
+        return [await buildFallbackAsset(scene, query, "video_and_image_download_failed", sceneLog)];
       }
     }
 
-    // Non-video download failed — also fall back to placeholder
+    // Non-video download failed — also fall back to fallback image
     sceneLog.error(
       { err: downloadErr.message },
-      "Download failed — using placeholder",
+      "Download failed — using fallback image",
     );
-    return [buildPlaceholderAsset(scene, query, "download_failed")];
+    return [await buildFallbackAsset(scene, query, "download_failed", sceneLog)];
   }
 }
 

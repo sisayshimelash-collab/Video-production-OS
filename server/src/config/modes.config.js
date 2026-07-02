@@ -58,8 +58,8 @@ const VIDEO_MODES = {
       preferVideo: true, // Prefer video over images when available
       preferWikimedia: true, // Prefer real entity images when available
       videoToImageRatio: 0.6, // 60% video, 40% images (target)
-      allowPrimitives: true, // Allow graphics (stat cards, charts, etc.)
-      primitiveFrequency: 0.15, // 15% of scenes can be graphics
+      allowPrimitives: false, // DISABLED - No graphics (stat cards, charts, etc.)
+      primitiveFrequency: 0, // No primitives
     },
     
     // Captions/Subtitles
@@ -127,8 +127,8 @@ const VIDEO_MODES = {
       preferVideo: true, // Lots of motion
       preferWikimedia: false, // Stock more reliable for fast pace
       videoToImageRatio: 0.8, // 80% video for maximum energy
-      allowPrimitives: true,
-      primitiveFrequency: 0.25, // More graphics for quick facts
+      allowPrimitives: false, // DISABLED - No graphics
+      primitiveFrequency: 0, // No primitives
     },
     
     captions: {
@@ -325,8 +325,8 @@ const VIDEO_MODES = {
       preferVideo: false, // Images and graphics
       preferWikimedia: false,
       videoToImageRatio: 0.3, // 30% video, 70% images/graphics
-      allowPrimitives: true, // HEAVY use of graphics
-      primitiveFrequency: 0.4, // 40% of scenes are graphics
+      allowPrimitives: false, // DISABLED - No graphics
+      primitiveFrequency: 0, // No primitives
     },
     
     captions: {
@@ -391,8 +391,8 @@ const VIDEO_MODES = {
       preferVideo: false, // Historical images
       preferWikimedia: true, // PRIORITY: Real historical images
       videoToImageRatio: 0.2, // 80% images (historical photos)
-      allowPrimitives: true, // Timeline cards are KEY
-      primitiveFrequency: 0.3, // 30% timeline graphics
+      allowPrimitives: false, // DISABLED - No graphics
+      primitiveFrequency: 0, // No primitives
     },
     
     captions: {

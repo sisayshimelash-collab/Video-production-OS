@@ -1,0 +1,58 @@
+feat: Major improvements - TTS providers, primitives disabled, video scaling, and performance
+
+## Features Added
+
+### TTS Provider System
+- Add Fish Audio TTS provider with 5 custom voices (FREE tier)
+- Add provider selection dropdown in UI (Edge-TTS vs Fish Audio)
+- Implement automatic retry logic for connection errors (ECONNRESET)
+- Add voice-specific dropdowns based on selected provider
+
+### Video Quality Improvements
+- Implement blur background method for vertical videos (9:16 shorts/reels)
+- Add smart crop for horizontal videos (16:9) - eliminates black bars
+- Fix FFmpeg filter for video inputs with proper stream labeling
+
+### Asset Management
+- Add Asset Browser with pagination and search
+- Add Video Library with playback and metadata display
+- Implement bulk delete functionality for assets
+- Add generic fallback images when specific searches fail
+
+## Performance & Reliability
+
+### API Timeouts
+- Increase image download timeouts: 10s → 30s (slow internet support)
+- Increase video download timeouts: 15s → 45s (slow internet support)
+- Apply to all providers: Pexels, Pixabay, Unsplash, Wikimedia
+
+### Primitives System
+- Completely disable stat cards, quote cards, and comparison charts
+- Add triple-layer protection (prompt, validation, post-processing)
+- Force all primitives to convert to "stock" type
+- Improve Gemini prompt with stronger keyword rules (3-5 words, concrete terms)
+
+## Bug Fixes
+- Fix Fish Audio voice validation (separate from Edge-TTS voices)
+- Fix TTS provider parameter handling (voiceModel only for Edge-TTS)
+- Fix FFmpeg blur background filter syntax for videos
+- Fix syntax error in video service (duplicate code removal)
+- Remove local stat detection that was re-adding primitives
+
+## Configuration
+- Update modes.config: disable primitives in all 6 modes
+- Add Fish Audio voices to .env (5 custom voices)
+- Update .gitignore to exclude documentation .md files
+
+## Breaking Changes
+- Primitives (stat_card, quote_card, etc.) are no longer generated
+- All scenes now use stock images/videos or image_pan only
+
+---
+
+Files Changed:
+- 21 modified files
+- 5 new files (Fish Audio provider, Asset/Video routes, Asset/Library components)
+- Enhanced .gitignore patterns
+
+All changes tested and working ✅

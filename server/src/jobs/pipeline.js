@@ -189,6 +189,7 @@ async function runPipeline(jobId) {
       (progress) => jobManager.updateProgress(jobId, progress),
       job.voiceModel || null,   // per-job voice override from the UI
       modeConfig,               // Pass mode config for voice pacing
+      job.ttsProvider || null,  // per-job TTS provider from the UI
     );
 
     jobManager.transitionJob(jobId, "FETCHING_ASSETS", {

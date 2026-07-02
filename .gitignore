@@ -46,11 +46,32 @@ server/storage/**/*
 *GUIDE*.md
 *REFERENCE*.md
 *SCRIPTS*.md
+*TEST*.md
+*SUCCESS*.md
+*INTEGRATION*.md
+*SETUP*.md
+*TESTING*.md
+*VOICES*.md
+*PROVIDER*.md
+*FEATURE*.md
+*BULK*.md
+*ASSETS*.md
+*CONTINUE*.md
+*PRIMITIVES*.md
+*VISUAL*.md
+*BLUR*.md
+*BARS*.md
+*RETRY*.md
+*ALL_FIXES*.md
 PHASE_*.md
 FEATURE_*.md
 MODE_*.md
 NARRATIVE_*.md
 VIDEO_MODE_*.md
+VIDEO_LIBRARY_*.md
+FISH_AUDIO_*.md
+TTS_PROVIDER_*.md
+NO_BLACK_BARS_*.md
 
 # EXCEPTION: Keep essential documentation
 !README.md
@@ -58,6 +79,12 @@ VIDEO_MODE_*.md
 !CHANGELOG.md
 !LICENSE.md
 !SYSTEM_OVERVIEW.md
+
+# Test files
+test-*.js
+*test*.js
+!*.test.js
+!*.spec.js
 
 # OS files
 .DS_Store

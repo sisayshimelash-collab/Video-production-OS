@@ -5,6 +5,8 @@ const cors = require('cors');
 const requestLogger = require('./api/middleware/requestLogger');
 const errorHandler = require('./api/middleware/errorHandler');
 const jobsRoutes = require('./api/routes/jobs.routes');
+const videosRoutes = require('./api/routes/videos.routes');
+const assetsRoutes = require('./api/routes/assets.routes');
 
 const app = express();
 
@@ -29,6 +31,8 @@ app.get('/health', (req, res) => {
 });
 
 app.use('/api/jobs', jobsRoutes);
+app.use('/api/videos', videosRoutes);
+app.use('/api/assets', assetsRoutes);
 
 // 404 handler — must be after all routes
 app.use((req, res) => {

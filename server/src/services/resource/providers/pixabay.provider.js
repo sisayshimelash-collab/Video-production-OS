@@ -44,7 +44,7 @@ async function searchVideos(query, count = 8) {
         safesearch:  true,
         orientation: 'horizontal',
       },
-      timeout: 15000,
+      timeout: 45000, // 45 seconds for video downloads (larger files)
     });
 
     const hits = response.data.hits || [];
@@ -111,7 +111,7 @@ async function searchImages(query, count = 8) {
         safesearch:  true,
         min_width:   1280,          // Skip tiny images not usable at 1920×1080
       },
-      timeout: 10000,
+      timeout: 30000, // 30 seconds for slow connections
     });
 
     const hits = response.data.hits || [];

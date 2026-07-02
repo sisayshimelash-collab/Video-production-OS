@@ -50,23 +50,41 @@ const OUTPUT_HEIGHT = 1080;
 const OUTPUT_FPS = 30;
 
 function buildScaleFilter(width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fillVertical = false) {
-  // For vertical videos (9:16), we want to fill the full height and crop horizontally
-  // For horizontal videos (16:9), we want to fit inside with letterboxing
+  // For vertical videos (9:16), use blur background to avoid black bars
+  // For horizontal videos (16:9), use smart crop to fill frame
   const aspectRatio = width / height;
   
   if (fillVertical && aspectRatio < 1) {
-    // Vertical video (width < height): Fill height, crop width
-    // Use 'increase' to make image bigger, then crop to exact dimensions
-    return (
-      `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-      `crop=${width}:${height}`
-    );
+    // Vertical video (9:16 - shorts/reels): Blur background method
+    // Returns complex filter for use with -filter_complex
+    return {
+      isComplex: true,
+      filter: (
+        `[0:v]split=2[bg][fg];` +
+        `[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=luma_radius=20:chroma_radius=20[blurred];` +
+        `[fg]scale=-2:${height}[sharp];` +
+        `[blurred][sharp]overlay=(W-w)/2:(H-h)/2:format=auto`
+      )
+    };
+  } else if (aspectRatio >= 1.5) {
+    // Horizontal video (16:9, 21:9): Smart crop to fill frame
+    // Zoom and crop to eliminate black bars
+    return {
+      isComplex: false,
+      filter: (
+        `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+        `crop=${width}:${height}`
+      )
+    };
   } else {
-    // Horizontal video or default: Fit inside with letterboxing
-    return (
-      `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`
-    );
+    // Square or near-square: Fit with minimal padding
+    return {
+      isComplex: false,
+      filter: (
+        `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`
+      )
+    };
   }
 }
 
@@ -305,8 +323,9 @@ async function renderImageClip(
 ) {
   // Check if vertical aspect ratio (width < height)
   const fillVertical = width < height;
+  const scaleFilter = buildScaleFilter(width, height, fillVertical);
   
-  const args = [
+  const baseArgs = [
     "-y",
     "-loop",
     "1",
@@ -323,10 +342,15 @@ async function renderImageClip(
     String(fps),
     "-pix_fmt",
     "yuv420p",
-    "-vf",
-    buildScaleFilter(width, height, fillVertical),
-    clipPath,
   ];
+  
+  // Use -filter_complex for complex filters (blur background), -vf for simple filters
+  const filterArgs = scaleFilter.isComplex
+    ? ["-filter_complex", scaleFilter.filter]
+    : ["-vf", scaleFilter.filter];
+  
+  const args = [...baseArgs, ...filterArgs, clipPath];
+  
   await runFFmpeg(args, log);
 }
 
@@ -354,6 +378,7 @@ async function renderVideoClip(
 ) {
   const needsLoop = stockDuration < targetDuration;
   const fillVertical = width < height;
+  const scaleFilter = buildScaleFilter(width, height, fillVertical);
 
   if (needsLoop) {
     log.info(
@@ -362,7 +387,7 @@ async function renderVideoClip(
     );
   }
 
-  const args = [
+  const baseArgs = [
     "-y",
     ...(needsLoop ? ["-stream_loop", "-1"] : []),
     "-i",
@@ -378,10 +403,15 @@ async function renderVideoClip(
     String(fps),
     "-pix_fmt",
     "yuv420p",
-    "-vf",
-    buildScaleFilter(width, height, fillVertical),
-    clipPath,
   ];
+  
+  // Use -filter_complex for complex filters (blur background), -vf for simple filters
+  const filterArgs = scaleFilter.isComplex
+    ? ["-filter_complex", scaleFilter.filter]
+    : ["-vf", scaleFilter.filter];
+  
+  const args = [...baseArgs, ...filterArgs, clipPath];
+
   await runFFmpeg(args, log);
 }
 

@@ -25,7 +25,7 @@ function optionalEnv(key, defaultValue = "") {
   return value && value.trim() !== "" ? value.trim() : defaultValue;
 }
 
-const VALID_TTS_PROVIDERS = ["mock", "elevenlabs", "openai", "edge-tts"];
+const VALID_TTS_PROVIDERS = ["mock", "elevenlabs", "openai", "edge-tts", "fish-audio"];
 const VALID_LOG_LEVELS = ["debug", "info", "warn", "error"];
 
 const ttsProvider = optionalEnv("VPOS_TTS_PROVIDER", "mock");
@@ -51,6 +51,11 @@ if (ttsProvider === "elevenlabs" && !process.env.VPOS_ELEVENLABS_API_KEY) {
 if (ttsProvider === "openai" && !process.env.VPOS_OPENAI_API_KEY) {
   throw new Error(
     'VPOS_TTS_PROVIDER is "openai" but VPOS_OPENAI_API_KEY is not set',
+  );
+}
+if (ttsProvider === "fish-audio" && !process.env.FISH_API_KEY) {
+  throw new Error(
+    'VPOS_TTS_PROVIDER is "fish-audio" but FISH_API_KEY is not set',
   );
 }
 
@@ -92,6 +97,14 @@ const config = {
       rate: optionalEnv("VPOS_EDGE_TTS_RATE", "+5%"),
       volume: optionalEnv("VPOS_EDGE_TTS_VOLUME", "+0%"),
       timeout: parseInt(optionalEnv("VPOS_EDGE_TTS_TIMEOUT", "60"), 10),
+    },
+    fishAudio: {
+      apiKey: optionalEnv("FISH_API_KEY"),
+      model: optionalEnv("FISH_MODEL", "s2.1-pro-free"), // Free tier by default!
+      voices: {
+        nightmare: optionalEnv("FISH_VOICE_NIGHTMARE"),
+        slax: optionalEnv("FISH_VOICE_SLAX"),
+      },
     },
   },
 

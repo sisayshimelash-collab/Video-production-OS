@@ -29,7 +29,7 @@ async function searchImages(query, count = 3) {
         per_page: count,
         orientation: 'landscape',
       },
-      timeout: 10000,
+      timeout: 30000, // 30 seconds for slow connections
     });
 
     const results = response.data.results || [];

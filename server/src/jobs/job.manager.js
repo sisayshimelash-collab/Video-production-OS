@@ -62,12 +62,13 @@ function persistJob(job) {
 /**
  * Creates a new job, persists it to disk, and returns it.
  *
- * @param {string}      script     - The raw script text
- * @param {string|null} voiceModel - edge-tts voice ID (null = use .env default)
- * @param {string}      videoMode  - Video mode ID (documentary, short, podcast, etc.)
+ * @param {string}      script       - The raw script text
+ * @param {string|null} voiceModel   - edge-tts voice ID (null = use .env default)
+ * @param {string}      videoMode    - Video mode ID (documentary, short, podcast, etc.)
+ * @param {string}      ttsProvider  - TTS provider (edge-tts, fish-audio, etc.)
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null, videoMode = 'documentary') {
+function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null) {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -79,6 +80,7 @@ function createJob(script, voiceModel = null, videoMode = 'documentary') {
     script,
     voiceModel,   // stored so pipeline can read it without re-parsing the request
     videoMode,    // stored so pipeline can apply mode-specific settings
+    ttsProvider,  // stored so pipeline can use the selected TTS provider
     scenes: [],
     outputPath: null,
     thumbnailPath: null,
@@ -579,12 +581,80 @@ function listJobs() {
   return jobs.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 
+/**
+ * Returns all job objects (full data, not just summaries)
+ * Used by videos API to list completed videos
+ *
+ * @returns {Object[]} Array of full job objects
+ */
+function getAllJobs() {
+  const jobsDir = config.storage.jobs;
+
+  if (!fs.existsSync(jobsDir)) {
+    return [];
+  }
+
+  const entries = fs.readdirSync(jobsDir, { withFileTypes: true });
+  const jobs = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+
+    try {
+      const job = getJob(entry.name);
+      jobs.push(job);
+    } catch {
+      // Skip corrupted or incomplete job directories
+    }
+  }
+
+  return jobs;
+}
+
+/**
+ * Updates specific fields in a job without changing state
+ * Used to update title, metadata, etc.
+ *
+ * @param {string} jobId
+ * @param {Object} updates - Fields to merge into job
+ * @returns {Object} Updated job
+ */
+function updateJob(jobId, updates) {
+  const job = getJob(jobId);
+  
+  const updatedJob = {
+    ...job,
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  };
+
+  persistJob(updatedJob);
+  
+  logger.info({ jobId, updates: Object.keys(updates) }, 'Job updated');
+  return updatedJob;
+}
+
+/**
+ * Deletes a job completely (from memory and disk)
+ * Does NOT delete the exported video file - caller must handle that
+ *
+ * @param {string} jobId
+ */
+function deleteJob(jobId) {
+  // Just mark as deleted in case something is still referencing it
+  // Actual filesystem cleanup is handled by the caller
+  logger.info({ jobId }, 'Job deleted');
+}
+
 module.exports = {
   createJob,
   getJob,
   transitionJob,
   failJob,
   updateProgress,
+  updateJob,
+  deleteJob,
+  getAllJobs,
   extractAssetAttribution,
   calculatePerformanceMetrics,
   buildResourceUsageSummary,

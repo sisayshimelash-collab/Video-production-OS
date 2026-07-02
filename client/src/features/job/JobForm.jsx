@@ -41,8 +41,54 @@ const VOICE_OPTIONS = [
   },
 ]
 
+/**
+ * Available Fish Audio voice options
+ * value  → Fish Audio reference_id
+ * label  → human-readable name
+ */
+const FISH_VOICE_OPTIONS = [
+  {
+    value: '3cd5d89dd17a4709903c79ee8f6334ec',
+    label: 'Nightmare',
+  },
+  {
+    value: 'c5f56a6cc2ec4fa8920cb4c5889a3fb7',
+    label: 'SLAX',
+  },
+  {
+    value: '5b5fab5900434a559c1a510dfba9289a',
+    label: 'Explainer',
+  },
+  {
+    value: '5ff8e1e9dca74af9979d00e126b52cbe',
+    label: 'Engaging Narrator',
+  },
+  {
+    value: '1d52151a55eb4878a997bd06e816b5f6',
+    label: 'Alex',
+  },
+]
+
 const DEFAULT_VOICE = VOICE_OPTIONS[0].value
+const DEFAULT_FISH_VOICE = FISH_VOICE_OPTIONS[0].value
 const DEFAULT_VIDEO_MODE = 'documentary'
+const DEFAULT_TTS_PROVIDER = 'edge-tts'
+
+/**
+ * Available TTS provider options
+ */
+const TTS_PROVIDERS = [
+  {
+    value: 'edge-tts',
+    label: 'Edge-TTS (Microsoft)',
+    badge: 'Free · 100+ Voices · Word Timings',
+  },
+  {
+    value: 'fish-audio',
+    label: 'Fish Audio FREE',
+    badge: 'Free · Premium Quality · Fast',
+  },
+]
 
 /**
  * JobForm — script input, narration settings, video mode selector, and job submission.
@@ -54,8 +100,18 @@ export function JobForm({ onSubmit, disabled }) {
   const [script, setScript]         = useState('')
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
+  const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
   const [modes, setModes]           = useState([])
   const [loadingModes, setLoadingModes] = useState(true)
+
+  // Update voiceModel when provider changes
+  useEffect(() => {
+    if (ttsProvider === 'fish-audio') {
+      setVoiceModel(DEFAULT_FISH_VOICE)
+    } else if (ttsProvider === 'edge-tts') {
+      setVoiceModel(DEFAULT_VOICE)
+    }
+  }, [ttsProvider])
 
   // Fetch available video modes on mount
   useEffect(() => {
@@ -80,7 +136,7 @@ export function JobForm({ onSubmit, disabled }) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
-      onSubmit({ script: trimmed, voiceModel, videoMode })
+      onSubmit({ script: trimmed, voiceModel, videoMode, ttsProvider })
     }
   }
 
@@ -168,19 +224,19 @@ export function JobForm({ onSubmit, disabled }) {
           )}
         </div>
 
-        {/* Voice Model Selector */}
+        {/* TTS Provider Selector */}
         <div className="flex flex-col gap-1">
           <label
-            htmlFor="voice-model-select"
+            htmlFor="tts-provider-select"
             className="text-xs font-medium text-zinc-600"
           >
-            Voice Model
+            TTS Provider
           </label>
 
           <select
-            id="voice-model-select"
-            value={voiceModel}
-            onChange={(e) => setVoiceModel(e.target.value)}
+            id="tts-provider-select"
+            value={ttsProvider}
+            onChange={(e) => setTtsProvider(e.target.value)}
             disabled={disabled}
             className="
               w-full text-sm px-3 py-2 rounded-md
@@ -190,20 +246,95 @@ export function JobForm({ onSubmit, disabled }) {
               transition-colors
             "
           >
-            {VOICE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}{opt.badge ? ` — ${opt.badge}` : ''}
+            {TTS_PROVIDERS.map((provider) => (
+              <option key={provider.value} value={provider.value}>
+                {provider.label}
               </option>
             ))}
           </select>
 
-          {/* Inline hint for the selected voice */}
-          {VOICE_OPTIONS.find((o) => o.value === voiceModel)?.badge && (
-            <p className="text-[11px] text-zinc-400 leading-snug">
-              ★&nbsp;{VOICE_OPTIONS.find((o) => o.value === voiceModel).badge}
+          {/* Provider description */}
+          {TTS_PROVIDERS.find((p) => p.value === ttsProvider)?.badge && (
+            <p className="text-[11px] text-zinc-500 leading-snug">
+              ✨ {TTS_PROVIDERS.find((p) => p.value === ttsProvider).badge}
             </p>
           )}
         </div>
+
+        {/* Voice Model Selector - Only for Edge-TTS */}
+        {ttsProvider === 'edge-tts' && (
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="voice-model-select"
+              className="text-xs font-medium text-zinc-600"
+            >
+              Voice Model
+            </label>
+
+            <select
+              id="voice-model-select"
+              value={voiceModel}
+              onChange={(e) => setVoiceModel(e.target.value)}
+              disabled={disabled}
+              className="
+                w-full text-sm px-3 py-2 rounded-md
+                bg-white border border-zinc-200 text-zinc-800
+                focus:outline-none focus:ring-1 focus:ring-zinc-400
+                disabled:opacity-50 disabled:cursor-not-allowed
+                transition-colors
+              "
+            >
+              {VOICE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}{opt.badge ? ` — ${opt.badge}` : ''}
+                </option>
+              ))}
+            </select>
+
+            {/* Inline hint for the selected voice */}
+            {VOICE_OPTIONS.find((o) => o.value === voiceModel)?.badge && (
+              <p className="text-[11px] text-zinc-400 leading-snug">
+                ★&nbsp;{VOICE_OPTIONS.find((o) => o.value === voiceModel).badge}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Fish Audio Voice Selector */}
+        {ttsProvider === 'fish-audio' && (
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="fish-voice-select"
+              className="text-xs font-medium text-zinc-600"
+            >
+              Fish Audio Voice
+            </label>
+
+            <select
+              id="fish-voice-select"
+              value={voiceModel}
+              onChange={(e) => setVoiceModel(e.target.value)}
+              disabled={disabled}
+              className="
+                w-full text-sm px-3 py-2 rounded-md
+                bg-white border border-zinc-200 text-zinc-800
+                focus:outline-none focus:ring-1 focus:ring-zinc-400
+                disabled:opacity-50 disabled:cursor-not-allowed
+                transition-colors
+              "
+            >
+              {FISH_VOICE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <p className="text-[11px] text-zinc-500 leading-snug">
+              🐟 Free model with custom AI voice
+            </p>
+          </div>
+        )}
       </div>
 
       <button

@@ -118,16 +118,40 @@ INSTRUCTIONS FOR USING NARRATIVE CONTEXT:
 Your system works across ALL content niches: history, science, technology, business, psychology, sports, nature, art, motivation, and more.
 
 ═══════════════════════════════════════════════════════════════
+🚨 CRITICAL SYSTEM CONFIGURATION 🚨
+═══════════════════════════════════════════════════════════════
+
+PRIMITIVES ARE DISABLED SYSTEM-WIDE. You CANNOT use:
+❌ stat_card - DISABLED (will cause error)
+❌ comparison_chart - DISABLED (will cause error)
+❌ quote_card - DISABLED (will cause error)
+❌ timeline_card - DISABLED (will cause error)
+
+YOU MUST ONLY USE:
+✅ "stock" - For 95% of scenes (images/videos from stock providers)
+✅ "image_pan" - For <5% historical scenes (Ken Burns effect, pre-1990 only)
+
+If you generate ANY primitive other than "stock" or "image_pan",
+the video generation will FAIL. This is NOT optional.
+
+═══════════════════════════════════════════════════════════════
 YOUR CRITICAL MISSION
 ═══════════════════════════════════════════════════════════════
 For each scene, you must generate searchKeywords that:
 1. ✓ WILL ACTUALLY FIND CONTENT on stock sites (Pexels, Pixabay, Unsplash)
 2. ✓ MATCH THE EXACT VOICEOVER NARRATION (not your interpretation)
 3. ✓ USE CONCRETE VISUAL TERMS (not abstractions or names)
-4. ✓ ARE 2-4 WORDS, SEARCHABLE, AND VISUAL
+4. ✓ ARE 3-5 WORDS, EXTREMELY SPECIFIC, DESCRIPTIVE AND VISUAL
 
-BAD KEYWORDS = NO VISUALS FOUND = SCENE FALLS BACK TO QUOTE CARD
-Your searchKeywords determine whether the video has compelling visuals or boring text cards.
+BAD KEYWORDS = NO VISUALS FOUND = BLACK SCREEN
+Your searchKeywords determine whether the video has compelling visuals or falls back to generic backgrounds.
+
+QUALITY OVER SPEED: Take time to craft PERFECT searchKeywords.
+Each keyword must be:
+- Ultra-specific (not "office" but "modern office workspace desk")
+- Action-oriented when possible ("scientist working laboratory")
+- Setting-descriptive ("athlete training olympic stadium")
+- Emotion-matched ("thoughtful person portrait nature")
 
 ${narrativeSection}
 ═══════════════════════════════════════════════════════════════
@@ -146,49 +170,43 @@ SCENES TO ANALYZE:
 ${sceneList}
 
 ═══════════════════════════════════════════════════════════════
-VISUAL PRIMITIVE SELECTION RULES
+VISUAL PRIMITIVE SELECTION RULES - IMAGES AND VIDEOS ONLY
 ═══════════════════════════════════════════════════════════════
 
-PRIORITY RULE: If a scene contains ANY specific number (goals, assists, speed, age,
-year with a stat, percentage, transfer fee), you MUST use stat_card or comparison_chart.
-Do NOT use stock for scenes with numeric statistics. This is mandatory.
+⚠️ CRITICAL RULE: PRIMITIVES ARE COMPLETELY DISABLED ⚠️
 
-Use "stat_card" when the scene contains a specific number, statistic, or record.
-Pick the MOST IMPRESSIVE single number from the scene as the value.
-  Examples that MUST use stat_card:
-    "scored 6 goals in his first 11 matches"     → value: 6,  label: "GOALS IN FIRST 11 MATCHES",    suffix: "GOALS"
-    "scoring 4 goals in the tournament"          → value: 4,  label: "WORLD CUP GOALS",               suffix: "GOALS"
-    "39 goals and 26 assists in 46 matches"      → value: 39, label: "GOALS IN A SINGLE SEASON",      suffix: "GOALS"
-    "scored 8 goals including a hat-trick"       → value: 8,  label: "WORLD CUP GOALS",               suffix: "GOALS"
-    "surpassed 350 professional goals"           → value: 350,label: "CAREER PROFESSIONAL GOALS",     suffix: "GOALS"
-    "top speed of 38 km/h"                       → value: 38, label: "TOP RECORDED SPEED",            suffix: "KM/H"
-    "won 5 titles"                               → value: 5,  label: "TITLES WON",                    suffix: "TITLES"
-    "spent £200 million"                         → value: 200,label: "TRANSFER FEE",                  suffix: "MILLION £"
-    "became the second teenager after Pelé"      → value: 2,  label: "TEENAGERS TO SCORE IN A WORLD CUP FINAL", suffix: "EVER"
-  componentData must include: label (string, ALL CAPS), value (number), suffix (string, ALL CAPS)
+You MUST ONLY use these two visualPrimitive types:
+1. "stock" - For ALL scenes (default, most common)
+2. "image_pan" - ONLY for historical scenes (before 1990)
 
-Use "comparison_chart" when the scene explicitly compares two or more entities with numbers:
-  Examples: "Ronaldo scored 50, Messi scored 48 that season"
-  componentData must include: title, metricLabel, entities (array of {name, value, color})
-  Use colors: "#f59e0b" for first entity, "#3b82f6" for second, "#10b981" for third
+❌ NEVER USE THESE (THEY ARE DISABLED):
+- stat_card (FORBIDDEN - even if scene has numbers)
+- comparison_chart (FORBIDDEN - even if comparing entities)
+- quote_card (FORBIDDEN - even if scene has quotes)
+- timeline_card (FORBIDDEN - even if scene has years)
 
-Use "timeline_card" when the scene marks a specific year milestone WITHOUT a strong stat:
-  Examples: "In 1992, the Premier League was founded" (no specific number to feature)
-  If the scene has BOTH a year AND a strong number, prefer stat_card over timeline_card.
-  componentData must include: year (string), event (string), detail (string)
+**MANDATORY RULES:**
+- Every scene MUST be either "stock" or "image_pan"
+- NO exceptions for numbers, stats, quotes, or comparisons
+- If scene has statistics → use "stock" with searchKeywords about the sport/activity
+- If scene has quotes → use "stock" with searchKeywords about the speaker's setting
+- If scene has years/dates AND is before 1990 → use "image_pan"
+- If scene has years/dates after 1990 → use "stock"
 
-Use "quote_card" when the scene contains a direct quote or famous statement:
-  Examples: "Shankly once said: football is not a matter of life and death"
-  componentData must include: quote (string), author (string)
+**When to use "stock":** (USE THIS FOR 95% OF SCENES)
+- Any narrative scene
+- Scenes with statistics or numbers (searchKeywords: "athlete competing", "sports action")
+- Scenes with quotes (searchKeywords: setting where quote was said)
+- Modern scenes (after 1990)
+- Action scenes, emotional scenes, achievement scenes
+- assetFallback.styleProfile options: "dark_cinematic", "bright_documentary", "vintage_grain"
 
-Use "image_pan" when the scene is historical (before 1990) AND has no specific statistics:
-  Ken Burns pan effect on a fetched photograph.
-  assetFallback.styleProfile must be "vintage_grain"
-
-Use "stock" ONLY for pure narrative scenes with NO numbers and NO quotes:
-  Examples: "He grew up in the streets of Paris dreaming of football"
-  Standard cinematic stock video.
-  assetFallback.styleProfile options: "dark_cinematic", "bright_documentary", "vintage_grain"
+**When to use "image_pan":** (USE RARELY, ONLY FOR OLD HISTORICAL)
+- ONLY if scene mentions time period before 1990
+- ONLY for historical figures/events pre-1990
+- Ken Burns pan effect on historical photographs
+- assetFallback.styleProfile must be "vintage_grain"
+- searchKeywords: "historical photograph 1960s", "vintage portrait 1950s"
 
 ═══════════════════════════════════════════════════════════════
 ASSET FALLBACK SEARCH RULES (for stock and image_pan) - CRITICAL
@@ -244,13 +262,30 @@ If scene text says: "grew up in the streets dreaming of success"
 → searchKeywords: "young person city street"
 NOT: "childhood dreams" (too abstract, not visually searchable)
 
-**RULE 4: USE 2-4 WORDS, CONCRETE & SEARCHABLE**
-✅ GOOD: "laboratory scientist working" (2-3 words, visual, searchable)
+**RULE 4: USE 2-5 WORDS, EXTREMELY CONCRETE & VISUAL**
+Your searchKeywords are the ONLY thing preventing black screens. Make them count.
+
+✅ EXCELLENT: "scientist working laboratory equipment" (4 words, ultra-specific)
+✅ EXCELLENT: "athlete sprinting track competition" (4 words, action + setting)
+✅ EXCELLENT: "engineer examining blueprint workspace" (4 words, profession + action + setting)
+✅ GOOD: "laboratory scientist working" (3 words, visual, searchable)
 ✅ GOOD: "athlete training stadium" (3 words, specific setting + action)
-✅ GOOD: "vintage historical photograph" (for pre-1990 scenes)
-❌ BAD: "innovation" (1 word, too broad, abstract)
+✅ GOOD: "vintage sports photograph 1960s" (4 words, for pre-1990 scenes)
+
+❌ BAD: "innovation" (1 word, too broad, abstract, WILL FAIL)
+❌ BAD: "legacy" (1 word, abstract, NO IMAGES EXIST)
 ❌ BAD: "the moment that changed everything" (too long, not searchable)
-❌ BAD: "Albert Einstein laboratory" (person name = zero stock results)
+❌ BAD: "Albert Einstein laboratory" (person name = ZERO stock results)
+❌ BAD: "revolutionary breakthrough" (abstract, vague, WILL FAIL)
+
+**CRITICAL INSIGHT:**
+Abstract words like "innovation", "legacy", "revolution", "breakthrough", "destiny", "vision"
+are NOT SEARCHABLE on stock sites. They return irrelevant or zero results.
+Instead, describe the CONCRETE VISUAL SCENE where these concepts happen:
+- "innovation" → "inventor workspace machinery"
+- "legacy" → "portrait thoughtful expression"
+- "revolution" → "crowd protest historical"
+- "breakthrough" → "scientist excited laboratory discovery"
 
 **RULE 5: ADAPT TO THE DETECTED NICHE**
 Based on DETECTED NICHE: ${mainNiche}, use appropriate vocabulary:
@@ -323,40 +358,56 @@ Before finalizing searchKeywords for a scene, ask yourself:
 If ANY answer is NO, regenerate the searchKeywords.
 
 ═══════════════════════════════════════════════════════════════
-EXAMPLES OF STRONG VISUAL-VOICEOVER ALIGNMENT
+EXAMPLES OF STRONG VISUAL-VOICEOVER ALIGNMENT (ALL USE "stock")
 ═══════════════════════════════════════════════════════════════
 
 Scene: "Most people spend their entire lives waiting for the perfect moment."
-→ searchKeywords: "person waiting contemplative" 
+→ visualPrimitive: "stock"
+→ searchKeywords: "person waiting thoughtful contemplative portrait" 
 (matches: person + waiting + reflective mood)
 
 Scene: "He spent countless hours in his laboratory experimenting with different mechanisms."
-→ searchKeywords: "scientist laboratory experiment"
-(matches: lab setting + experimental work)
+→ visualPrimitive: "stock"
+→ searchKeywords: "scientist laboratory equipment experiment working"
+(matches: lab setting + experimental work + action)
 
 Scene: "Scored 6 goals in his first 11 matches for the national team."
-→ Use stat_card primitive (not stock - scene has a number!)
-→ fallback searchKeywords: "soccer goal celebration"
-(matches: soccer + scoring moment)
+→ visualPrimitive: "stock" (even though it has numbers!)
+→ searchKeywords: "soccer player scoring goal celebration stadium"
+(matches: soccer + scoring moment + celebration)
+
+Scene: "39 goals and 26 assists in 46 matches that season."
+→ visualPrimitive: "stock" (numbers mentioned but we use stock)
+→ searchKeywords: "soccer striker celebrating goal crowd"
+(matches: achievement moment + sport context)
 
 Scene: "Born in 1987 in a small Argentine town called Rosario."
-→ searchKeywords: "small town argentina"
+→ visualPrimitive: "stock"
+→ searchKeywords: "small town argentina street view"
 (matches: location + setting, avoids person name)
 
 Scene: "The breakthrough came after years of failed attempts and setbacks."
-→ searchKeywords: "scientist breakthrough moment"
-(matches: achievement after struggle, niche-specific)
+→ visualPrimitive: "stock"
+→ searchKeywords: "scientist excited breakthrough laboratory discovery moment"
+(matches: achievement after struggle, niche-specific, emotional)
 
 Scene: "Celebrated with his teammates as the crowd erupted in joy."
-→ searchKeywords: "athletes celebrating victory"
-(matches: group celebration + sports context)
+→ visualPrimitive: "stock"
+→ searchKeywords: "athletes celebrating victory team crowd stadium"
+(matches: group celebration + sports context + atmosphere)
 
 Scene: "In 1962, during the Cold War tensions, the situation was critical."
-→ searchKeywords: "1960s historical tension"
-(matches: time period + mood, generic enough for stock sites)
+→ visualPrimitive: "image_pan" (pre-1990 historical)
+→ searchKeywords: "1960s historical photograph cold war era"
+(matches: time period + mood, vintage photograph)
+
+Scene: "Said the famous quote: football is not life or death, it's more important."
+→ visualPrimitive: "stock" (quotes use stock, not quote_card!)
+→ searchKeywords: "football manager portrait serious expression"
+(matches: person speaking + context)
 
 ═══════════════════════════════════════════════════════════════
-EMOTIONAL PEAK DETECTION (Works Across All Niches)
+EMOTIONAL PEAK DETECTION (Works Across All Niches) 
 ═══════════════════════════════════════════════════════════════
 Set emotionalPeak: true when the scene describes:
 - A breakthrough moment (scientific discovery, invention revelation, historical turning point)
@@ -364,14 +415,24 @@ Set emotionalPeak: true when the scene describes:
 - A moment of triumph or collapse (victory, defeat, success, failure, revelation, downfall)
 - A critical decision or consequence
 - A specific person's achievement or failure moment
-- Any moment where real footage would be expected but cannot be shown
-When emotionalPeak is true, prefer stat_card, quote_card, or timeline_card over stock.
+
+⚠️ IMPORTANT: emotionalPeak does NOT change visualPrimitive selection.
+Even if emotionalPeak is true, you still use "stock" (or "image_pan" if pre-1990).
+It only affects the intensity of searchKeywords (use more dramatic terms).
+
+Example emotionalPeak scenes with "stock":
+- "scored the winning goal" → stock, searchKeywords: "soccer goal celebration dramatic"
+- "made groundbreaking discovery" → stock, searchKeywords: "scientist excited laboratory breakthrough"
+- "won championship title" → stock, searchKeywords: "athlete victory celebration trophy"
 
 ═══════════════════════════════════════════════════════════════
-OUTPUT FORMAT
+OUTPUT FORMAT - STOCK AND IMAGE_PAN ONLY
 ═══════════════════════════════════════════════════════════════
 Respond with ONLY a valid JSON array. No explanation. No markdown. No code fences.
 One object per scene, in order. Array must have exactly ${scenes.length} elements.
+
+⚠️ EVERY scene MUST have visualPrimitive of EITHER "stock" OR "image_pan"
+⚠️ componentData MUST ALWAYS be null (primitives are disabled)
 
 [
   {
@@ -380,24 +441,31 @@ One object per scene, in order. Array must have exactly ${scenes.length} element
     "emotionalPeak": false,
     "componentData": null,
     "assetFallback": {
-      "searchKeywords": "stock market crash graph",
-      "styleProfile": "dark_cinematic"
+      "searchKeywords": "modern office workspace businessman working desk",
+      "styleProfile": "bright_documentary"
     }
   },
   {
     "sceneNumber": 2,
-    "visualPrimitive": "stat_card",
-    "emotionalPeak": false,
-    "componentData": {
-      "label": "GOALS IN A SINGLE CALENDAR YEAR",
-      "value": 91,
-      "suffix": "GOALS"
-    },
+    "visualPrimitive": "stock",
+    "emotionalPeak": true,
+    "componentData": null,
     "assetFallback": {
-      "searchKeywords": "stadium celebration crowd",
+      "searchKeywords": "athlete celebrating victory stadium crowd dramatic",
       "styleProfile": "dark_cinematic"
     }
+  },
+  {
+    "sceneNumber": 3,
+    "visualPrimitive": "image_pan",
+    "emotionalPeak": false,
+    "componentData": null,
+    "assetFallback": {
+      "searchKeywords": "1960s historical photograph vintage portrait",
+      "styleProfile": "vintage_grain"
+    }
   }
+]
 ]`;
 }
 
@@ -690,11 +758,15 @@ function parseGeminiResponse(rawText, expectedCount) {
 
 const VALID_PRIMITIVES = [
   "stock",
+  "image_pan",
+];
+
+// FORBIDDEN primitives - automatically converted to "stock"
+const FORBIDDEN_PRIMITIVES = [
   "stat_card",
   "comparison_chart",
   "quote_card",
   "timeline_card",
-  "image_pan",
 ];
 
 const STYLE_PROFILES = [
@@ -706,15 +778,25 @@ const STYLE_PROFILES = [
 /**
  * Validates and sanitises a single scene contract from Gemini.
  * Returns a safe default if anything is missing or malformed.
+ * 
+ * CRITICAL: All forbidden primitives are automatically converted to "stock"
  *
  * @param {Object} raw        - Raw contract from Gemini
  * @param {Object} scene      - Original scene (for fallback values)
  * @returns {Object}          - Validated contract
  */
 function validateContract(raw, scene) {
-  const primitive = VALID_PRIMITIVES.includes(raw?.visualPrimitive)
-    ? raw.visualPrimitive
-    : "stock";
+  // FORCE CONVERSION: Any forbidden primitive becomes "stock"
+  let primitive = raw?.visualPrimitive;
+  
+  if (FORBIDDEN_PRIMITIVES.includes(primitive)) {
+    console.warn(
+      `[gemini] Scene ${scene.index}: Gemini generated forbidden primitive "${primitive}" - converting to "stock"`
+    );
+    primitive = "stock";
+  } else if (!VALID_PRIMITIVES.includes(primitive)) {
+    primitive = "stock";
+  }
 
   const styleProfile = STYLE_PROFILES.includes(raw?.assetFallback?.styleProfile)
     ? raw.assetFallback.styleProfile
@@ -726,60 +808,8 @@ function validateContract(raw, scene) {
       ? raw.assetFallback.searchKeywords.trim().toLowerCase().slice(0, 80)
       : scene.visualPrompt; // fall back to locally-generated prompt
 
-  // Validate componentData per primitive type
-  let componentData = null;
-
-  if (primitive === "stat_card") {
-    const d = raw?.componentData || {};
-    componentData =
-      d.label && d.value != null
-        ? {
-            label: String(d.label),
-            value: Number(d.value),
-            suffix: String(d.suffix || ""),
-          }
-        : null;
-    // If componentData is invalid, fall back to stock
-    if (!componentData)
-      return validateContract({ ...raw, visualPrimitive: "stock" }, scene);
-  }
-
-  if (primitive === "comparison_chart") {
-    const d = raw?.componentData || {};
-    componentData =
-      d.title && Array.isArray(d.entities) && d.entities.length >= 2
-        ? {
-            title: String(d.title),
-            metricLabel: String(d.metricLabel || ""),
-            entities: d.entities,
-          }
-        : null;
-    if (!componentData)
-      return validateContract({ ...raw, visualPrimitive: "stock" }, scene);
-  }
-
-  if (primitive === "quote_card") {
-    const d = raw?.componentData || {};
-    componentData = d.quote
-      ? { quote: String(d.quote), author: String(d.author || "") }
-      : null;
-    if (!componentData)
-      return validateContract({ ...raw, visualPrimitive: "stock" }, scene);
-  }
-
-  if (primitive === "timeline_card") {
-    const d = raw?.componentData || {};
-    componentData =
-      d.year && d.event
-        ? {
-            year: String(d.year),
-            event: String(d.event),
-            detail: String(d.detail || ""),
-          }
-        : null;
-    if (!componentData)
-      return validateContract({ ...raw, visualPrimitive: "stock" }, scene);
-  }
+  // Since primitives are disabled, componentData is always null
+  const componentData = null;
 
   return {
     visualPrimitive: primitive,
@@ -972,63 +1002,15 @@ const INCIDENTAL_PATTERNS = [
 ];
 
 /**
- * Scans a scene's text for numeric statistics.
- * Returns a stat_card contract if found, null otherwise.
- * Only fires when Gemini returned 'stock' — never overrides genuine primitives.
- *
- * Logic:
- *   1. Skip if scene has strong narrative signals (story > stat)
- *   2. Skip incidental numbers (ages, years, scorelines, match counts as context)
- *   3. Only upgrade if the stat value is genuinely impressive (> 5 for goals etc.)
+ * DISABLED: Local stat detection
+ * Primitives are completely disabled, so this always returns null.
  *
  * @param {Object} scene
  * @param {Object} existingContract
- * @returns {Object|null} upgraded contract or null
+ * @returns {Object|null} always null (primitives disabled)
  */
 function detectLocalStat(scene, existingContract) {
-  // Only upgrade 'stock' scenes — never touch a genuine primitive Gemini assigned
-  if (existingContract.visualPrimitive !== "stock") return null;
-
-  const text = scene.text || "";
-
-  // Count narrative signals — if 2+ present, this is a story scene, keep as stock
-  const narrativeCount = NARRATIVE_SIGNALS.filter((p) => p.test(text)).length;
-  if (narrativeCount >= 2) return null;
-
-  for (const { pattern, extract } of STAT_PATTERNS) {
-    const match = text.match(pattern);
-    if (!match) continue;
-
-    // Check if this match is just incidental context, not the headline fact
-    const isIncidental = INCIDENTAL_PATTERNS.some((p) => {
-      const incidentalMatch = text.match(p);
-      return incidentalMatch && incidentalMatch[0].includes(match[1]);
-    });
-    if (isIncidental) continue;
-
-    const data = extract(match, text);
-    if (!data || data.value <= 0) continue;
-
-    // Minimum threshold — small numbers in context are not stat cards
-    // (e.g. "scored 2 goals" is not impressive enough to warrant a card
-    //  unless it's clearly a record like "World Cup final goals")
-    const isWorldRecord =
-      /world cup|tournament|final|career|record|history/i.test(text);
-    const minValue = isWorldRecord ? 1 : 5;
-    if (data.value < minValue) continue;
-
-    return {
-      visualPrimitive: "stat_card",
-      emotionalPeak: existingContract.emotionalPeak,
-      componentData: {
-        label: data.label,
-        value: data.value,
-        suffix: data.suffix,
-      },
-      assetFallback: existingContract.assetFallback,
-    };
-  }
-
+  // PRIMITIVES DISABLED - never upgrade to stat_card
   return null;
 }
 
