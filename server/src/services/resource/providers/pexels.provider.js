@@ -24,7 +24,7 @@ async function searchImages(query, count = 8) {
     const response = await axios.get(`${PEXELS_API_BASE}/v1/search`, {
       headers: { Authorization: config.assets.pexels.apiKey },
       params: { query, per_page: count, orientation: "landscape" },
-      timeout: 30000, // 30 seconds for slow connections
+      timeout: 60000, // 60 seconds for very slow connections
     });
 
     const photos = response.data.photos || [];
@@ -86,7 +86,7 @@ async function searchVideos(query, count = 8) {
         orientation: "landscape",
         size: "medium", // medium = HD clips, avoids oversized 4K downloads
       },
-      timeout: 45000, // 45 seconds for video downloads (larger files)
+      timeout: 90000, // 90 seconds for video downloads (larger files, very slow connection)
     });
 
     const videos = response.data.videos || [];

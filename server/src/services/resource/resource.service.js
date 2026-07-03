@@ -71,6 +71,78 @@ const GRAPHIC_PRIMITIVES = [
 // ─── Niche Detection & Query Enhancement ──────────────────────────────────────
 
 /**
+ * TWO-PASS FALLBACK CHAIN: Try primary keywords, then fallback keywords.
+ * 
+ * This implements REQ-5 from the two-pass specification:
+ * - TRY 1: Primary keywords → full provider chain
+ * - TRY 2: Fallback keywords → full provider chain (if primary fails)
+ * - TRY 3: Generic fallback (if both fail)
+ * 
+ * @param {Object} scene - Scene with visualContract
+ * @param {Object} log - Logger instance
+ * @returns {Promise<Array>} - Asset candidates (may be empty)
+ */
+async function fetchCandidatesWithFallbackKeywords(scene, log) {
+  const contract = scene.visualContract;
+  
+  // Extract primary and fallback keywords
+  const primaryKeywords = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+  const fallbackKeywords = contract?.assetFallback?.searchKeywordsFallback;
+  
+  const hasFallback = fallbackKeywords && fallbackKeywords !== primaryKeywords;
+  
+  log.info({ 
+    primaryKeywords, 
+    fallbackKeywords: hasFallback ? fallbackKeywords : '(none)',
+    hasFallbackKeywords: hasFallback 
+  }, "Starting asset search with keyword fallback chain");
+  
+  // TRY 1: Primary keywords
+  log.debug({ query: primaryKeywords }, "TRY 1: Searching with primary keywords");
+  let candidates = await fetchAssetCandidates(primaryKeywords, log);
+  
+  if (candidates.length > 0) {
+    log.info({ 
+      query: primaryKeywords, 
+      count: candidates.length,
+      providers: [...new Set(candidates.map(c => c.provider))]
+    }, "Primary keywords found assets");
+    return { candidates, keywordsUsed: 'primary', fallbackAttempted: false };
+  }
+  
+  // TRY 2: Fallback keywords (if available and different from primary)
+  if (hasFallback) {
+    log.warn({ 
+      primaryKeywords, 
+      fallbackKeywords 
+    }, "Primary keywords returned no results - trying fallback keywords");
+    
+    candidates = await fetchAssetCandidates(fallbackKeywords, log);
+    
+    if (candidates.length > 0) {
+      log.info({ 
+        query: fallbackKeywords, 
+        count: candidates.length,
+        providers: [...new Set(candidates.map(c => c.provider))]
+      }, "Fallback keywords found assets");
+      return { candidates, keywordsUsed: 'fallback', fallbackAttempted: true };
+    }
+    
+    log.warn({ 
+      primaryKeywords, 
+      fallbackKeywords 
+    }, "Both primary and fallback keywords returned no results - will use generic fallback");
+  } else {
+    log.warn({ 
+      primaryKeywords 
+    }, "No fallback keywords available and primary returned no results");
+  }
+  
+  // TRY 3: Return empty array - caller will use generic fallback
+  return { candidates: [], keywordsUsed: 'none', fallbackAttempted: hasFallback };
+}
+
+/**
  * Detects the content niche from scene text and enhances fallback search query.
  * Used when no named entities are found but we still need relevant visuals.
  *
@@ -198,43 +270,46 @@ function buildPrimitiveAsset(scene) {
  * @param {string} query - The search query that ultimately found nothing
  * @param {string} fallbackReason - Short machine-readable reason code
  * @param {Object} log - Logger instance
+ * @param {boolean} useWikimedia - Whether to use Wikimedia Commons
  * @returns {Promise<AssetRef|Object>} Generic image asset or quote card as last resort
  */
-async function buildFallbackAsset(scene, query, fallbackReason, log) {
+async function buildFallbackAsset(scene, query, fallbackReason, log, useWikimedia = true, allowQuoteCards = false) {
   // Try generic fallback searches based on common themes
   const genericQueries = [
     "abstract background",
     "nature landscape",
     "technology modern",
     "business professional",
-    "cinematic scene"
+    "cinematic scene",
+    // NEW: Ultra-generic last-resort queries that should ALWAYS return results
+    "dramatic sky clouds",
+    "ocean water waves",
+    "mountain landscape vista",
+    "city lights night",
+    "forest trees nature"
   ];
   
   // Try each generic query
   for (const genericQuery of genericQueries) {
     try {
-      const candidates = await fetchStandardImageCandidates(genericQuery, log);
+      const candidates = await fetchStandardImageCandidates(genericQuery, log, useWikimedia);
       if (candidates.length > 0) {
         const chosen = candidates[0]; // Use first result
         log.info(
           { originalQuery: query, fallbackQuery: genericQuery, provider: chosen.provider },
-          "Using generic fallback image instead of black placeholder"
+          "Found generic fallback image - attempting download"
         );
         
-        // Download the generic image
-        const localPath = await downloadAsset(
-          chosen.url,
-          chosen.type,
-          chosen.provider,
-          log
-        );
-        
+        // Return the asset candidate - it will be downloaded by the caller
+        // This matches the return format expected by callers
         return {
           type: "image",
           provider: chosen.provider,
+          providerId: chosen.providerId,
+          url: chosen.url,
+          width: chosen.width,
+          height: chosen.height,
           source: "stock_generic_fallback",
-          localPath,
-          originalUrl: chosen.url,
           fallbackReason,
           originalQuery: query,
           fallbackQuery: genericQuery,
@@ -246,7 +321,25 @@ async function buildFallbackAsset(scene, query, fallbackReason, log) {
     }
   }
   
-  // If even generic searches fail, return quote card as absolute last resort
+  // If even generic searches fail, check if quote cards are allowed
+  if (!allowQuoteCards) {
+    log.error(
+      { query, fallbackReason, attemptedQueries: genericQueries.length },
+      "⚠️ ALL FALLBACK ATTEMPTS FAILED - returning black screen (quote cards disabled)"
+    );
+    
+    // Return black screen marker
+    return {
+      type: "primitive",
+      primitive: "black_screen",
+      fallbackQuery: query,
+      fallbackReason: `${fallbackReason}_all_generic_failed_no_quote`,
+      source: "primitive",
+      localPath: null,
+    };
+  }
+  
+  // Quote cards allowed - use as absolute last resort
   log.warn(
     { query, fallbackReason },
     "All fallback attempts failed - using quote card"
@@ -265,6 +358,34 @@ async function buildFallbackAsset(scene, query, fallbackReason, log) {
     source: "primitive",
     localPath: null,
   };
+}
+
+/**
+ * Helper function to download a fallback asset if it's not a primitive
+ * @private
+ */
+async function downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog) {
+  // If fallbackAsset is a primitive (black_screen or quote_card), return as-is
+  if (fallbackAsset.type === "primitive") {
+    return fallbackAsset;
+  }
+  
+  // Otherwise, it's an image candidate that needs downloading
+  const fallbackPath = path.join(assetDir, `scene_${scene.index}_fallback.jpg`);
+  try {
+    await downloadAsset(fallbackAsset.url, fallbackPath, sceneLog, IMAGE_DOWNLOAD_TIMEOUT_MS);
+    sceneLog.info({ fallbackPath, fallbackQuery: fallbackAsset.fallbackQuery }, "Fallback asset downloaded successfully");
+    return { ...fallbackAsset, localPath: fallbackPath };
+  } catch (downloadErr) {
+    sceneLog.error({ err: downloadErr.message }, "Fallback asset download failed - using black screen");
+    return {
+      type: "primitive",
+      primitive: "black_screen",
+      fallbackReason: "fallback_download_failed",
+      source: "primitive",
+      localPath: null,
+    };
+  }
 }
 
 // ─── Provider chain ───────────────────────────────────────────────────────────
@@ -329,27 +450,29 @@ async function fetchVideoCandidates(query, log) {
  * @param {Object} log
  * @returns {Promise<AssetRef[]>}
  */
-async function fetchHistoricalImageCandidates(query, log) {
-  // 1. Wikimedia Commons — primary for historical content
-  try {
-    const refs = await wikimediaProvider.searchImages(
-      query,
-      CANDIDATE_POOL_SIZE,
-    );
-    if (refs.length > 0) {
-      log.info(
-        { query, provider: "wikimedia", count: refs.length },
-        "Historical images found",
+async function fetchHistoricalImageCandidates(query, log, useWikimedia = true) {
+  // 1. Wikimedia Commons — primary for historical content (if enabled)
+  if (useWikimedia) {
+    try {
+      const refs = await wikimediaProvider.searchImages(
+        query,
+        CANDIDATE_POOL_SIZE,
       );
-      return refs;
+      if (refs.length > 0) {
+        log.info(
+          { query, provider: "wikimedia", count: refs.length },
+          "Historical images found",
+        );
+        return refs;
+      }
+      log.info({ query }, "Wikimedia: no results — trying stock providers");
+    } catch {
+      log.info({ query }, "Wikimedia: no results — trying stock providers");
     }
-    log.info({ query }, "Wikimedia: no results — trying stock providers");
-  } catch {
-    log.info({ query }, "Wikimedia: no results — trying stock providers");
   }
 
   // 2-4. Fall through to standard image chain (never throws — returns [] at worst)
-  return fetchStandardImageCandidates(query, log);
+  return fetchStandardImageCandidates(query, log, useWikimedia);
 }
 
 /**
@@ -371,7 +494,7 @@ async function fetchHistoricalImageCandidates(query, log) {
  * @param {Object} log
  * @returns {Promise<AssetRef[]>}
  */
-async function fetchStandardImageCandidates(query, log) {
+async function fetchStandardImageCandidates(query, log, useWikimedia = true) {
   if (config.assets.pexels.apiKey) {
     try {
       const refs = await pexelsProvider.searchImages(
@@ -410,22 +533,24 @@ async function fetchStandardImageCandidates(query, log) {
     }
   }
 
-  // Wikimedia as general image fallback (before Unsplash)
-  try {
-    const refs = await wikimediaProvider.searchImages(
-      query,
-      CANDIDATE_POOL_SIZE,
-    );
-    if (refs.length > 0) {
-      log.info(
-        { query, provider: "wikimedia", count: refs.length },
-        "Image assets found",
+  // Wikimedia as general image fallback (if enabled)
+  if (useWikimedia) {
+    try {
+      const refs = await wikimediaProvider.searchImages(
+        query,
+        CANDIDATE_POOL_SIZE,
       );
-      return refs;
+      if (refs.length > 0) {
+        log.info(
+          { query, provider: "wikimedia", count: refs.length },
+          "Image assets found",
+        );
+        return refs;
+      }
+      log.info({ query }, "Wikimedia: no results");
+    } catch {
+      log.info({ query }, "Wikimedia: no results");
     }
-    log.info({ query }, "Wikimedia: no results");
-  } catch {
-    log.info({ query }, "Wikimedia: no results");
   }
 
   if (config.assets.unsplash.accessKey) {
@@ -523,7 +648,10 @@ function pickUnusedCandidate(candidates, usedIds) {
  * @param {Object} log
  * @param {number} [timeoutMs=60000]
  */
-const DOWNLOAD_TIMEOUT_MS = 60000; // 60s — enough for a 100MB video on a slow connection
+// Separate timeouts for different asset types to handle slow internet connections
+const VIDEO_DOWNLOAD_TIMEOUT_MS = 300000; // 5 minutes for large video files (10-100MB+)
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 120000; // 2 minutes for images (usually <5MB)
+const DOWNLOAD_TIMEOUT_MS = VIDEO_DOWNLOAD_TIMEOUT_MS; // Default to video timeout for safety
 
 async function downloadAsset(
   url,
@@ -619,7 +747,7 @@ async function downloadAsset(
  * @param {Object}    log
  * @returns {Promise<AssetRef[]>}
  */
-async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
+async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, useWikimedia = true, allowQuoteCards = false) {
   const sceneLog = log.child({ sceneIndex: scene.index });
   const strategy = resolveAssetStrategy(scene);
   const contract = scene.visualContract;
@@ -655,7 +783,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     "Entity detection status for this scene"
   );
 
-  if (entityDetection && entityDetection.entities && entityDetection.entities.length > 0) {
+  if (entityDetection && entityDetection.entities && entityDetection.entities.length > 0 && useWikimedia) {
     // Track entities for this scene (Task 2)
     sceneTracking.entities = entityDetection.entities.map(e => e.name);
 
@@ -749,7 +877,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
           sceneTracking.provider = chosen.provider;
 
           const localPath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
-          await downloadAsset(chosen.url, localPath, sceneLog, DOWNLOAD_TIMEOUT_MS, chosen.provider);
+          await downloadAsset(chosen.url, localPath, sceneLog, IMAGE_DOWNLOAD_TIMEOUT_MS, chosen.provider);
 
           // ── CACHE WRITE: Store successful mapping with 7-day TTL (REQ-6.2, REQ-6.4, REQ-8.3) ──
           if (!fromCache) {
@@ -839,27 +967,14 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
 
     // ── FALLBACK CHAIN: Try stock providers when Wikimedia fails ─────────────────
     // Step 2-4: Try Pexels, then Pixabay, then primitive placeholder (REQ-4.1, 4.2, 4.3)
+    // NEW: Two-pass keyword fallback - try primary keywords, then fallback keywords
     const assetDir = path.join(config.storage.jobs, jobId, "assets");
     fs.mkdirSync(assetDir, { recursive: true });
 
-    // Use scene's visual prompt or search keywords as fallback query (REQ-4.1)
-    // If no entities were found, enhance the query with niche-specific terms
-    let fallbackQuery = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+    sceneLog.info("Attempting stock provider fallback with two-pass keywords");
 
-    // If entity detection returned 0 results, enhance query with niche detection
-    if (entityDetection.entities.length === 0) {
-      fallbackQuery = enhanceFallbackQueryWithNicheTerms(fallbackQuery, scene.text);
-      sceneLog.debug(
-        { originalQuery: contract?.assetFallback?.searchKeywords || scene.visualPrompt, enhancedQuery: fallbackQuery },
-        "Enhanced fallback query with niche-specific terms"
-      );
-    }
-
-    sceneLog.info({ query: fallbackQuery }, "Attempting Pexels/Pixabay fallback");
-
-    // Try stock providers with error handling for each step (REQ-4.2, 4.3)
-    // fetchAssetCandidates never throws — it returns [] if everything fails.
-    const candidates = await fetchAssetCandidates(fallbackQuery, sceneLog);
+    // Use two-pass fallback chain: primary → fallback → generic
+    const { candidates, keywordsUsed, fallbackAttempted } = await fetchCandidatesWithFallbackKeywords(scene, sceneLog);
 
     if (candidates.length > 0) {
       const chosen = pickUnusedCandidate(candidates, usedIds);
@@ -870,7 +985,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       const localPath = path.join(assetDir, `scene_${scene.index}_0.${ext}`);
 
       try {
-        await downloadAsset(chosen.url, localPath, sceneLog);
+        await downloadAsset(chosen.url, localPath, sceneLog, chosen.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS);
 
         sceneLog.info(
           {
@@ -879,6 +994,8 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
             providerId: chosen.providerId,
             type: chosen.type,
             source: "stock",  // Track source (REQ-4.4)
+            keywordsUsed,     // NEW: Track which keywords succeeded
+            fallbackAttempted // NEW: Track if fallback was needed
           },
           "Stock provider fallback successful after Wikimedia failure"
         );
@@ -888,6 +1005,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
           localPath,
           source: "stock",  // Add source tracking (REQ-4.4)
           fallbackReason: "wikimedia_no_results",
+          keywordsUsed,     // NEW: Add to asset metadata
           sceneTracking: { ...sceneTracking, provider: chosen.provider, fallbackReason: "wikimedia_search_returned_0_results" },
         }];
       } catch (downloadErr) {
@@ -899,9 +1017,11 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
         // Step 3.5: If video download failed, try image fallback
         if (chosen.type === "video") {
           // fetchStandardImageCandidates never throws — returns [] at worst.
+          const fallbackQuery = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
           const imageCandidates = await fetchStandardImageCandidates(
             fallbackQuery,
             sceneLog,
+            useWikimedia,
           );
 
           if (imageCandidates.length > 0) {
@@ -912,7 +1032,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
             const imagePath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
 
             try {
-              await downloadAsset(imageChosen.url, imagePath, sceneLog);
+              await downloadAsset(imageChosen.url, imagePath, sceneLog, IMAGE_DOWNLOAD_TIMEOUT_MS);
 
               sceneLog.info(
                 {
@@ -946,7 +1066,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       }
     } else {
       sceneLog.warn(
-        { query: fallbackQuery },
+        { query: contract?.assetFallback?.searchKeywords || scene.visualPrompt },
         "Stock provider search returned no candidates - using primitive placeholder"
       );
     }
@@ -957,13 +1077,20 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       "All fallback attempts exhausted - using primitive placeholder"
     );
 
-    const fallbackAsset = await buildFallbackAsset(scene, fallbackQuery, "all_providers_failed", log);
+    const fallbackQuery = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+    const fallbackAsset = await buildFallbackAsset(scene, fallbackQuery, "all_providers_failed", log, useWikimedia, allowQuoteCards);
     return [
       {
         ...fallbackAsset,
         sceneTracking: { ...sceneTracking, provider: fallbackAsset.provider || "primitive", fallbackReason: "all_providers_failed" },
       },
     ];
+  } else if (entityDetection && entityDetection.entities && entityDetection.entities.length > 0 && !useWikimedia) {
+    // Entities detected but Wikimedia is disabled by user
+    sceneLog.info(
+      { entityCount: entityDetection.entities.length, entityNames: entityDetection.entities.map(e => e.name) },
+      "Entities detected but Wikimedia disabled by user - skipping entity search, using stock providers"
+    );
   }
 
   // ── PRIMITIVE: fetch background asset + return primitive ────────────────
@@ -1001,7 +1128,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     const localPath = path.join(assetDir, `scene_${scene.index}_bg.${ext}`);
 
     try {
-      await downloadAsset(chosen.url, localPath, sceneLog);
+      await downloadAsset(chosen.url, localPath, sceneLog, chosen.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS);
       sceneLog.info(
         { query, provider: chosen.provider, type: chosen.type },
         "Background asset downloaded for primitive",
@@ -1018,25 +1145,25 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
   const assetDir = path.join(config.storage.jobs, jobId, "assets");
   fs.mkdirSync(assetDir, { recursive: true });
 
-  // Use contract's searchKeywords if available, else fall back to visualPrompt
-  const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
-
   // ── IMAGE_PAN: Wikimedia-first historical image fetch ────────────────────
   if (strategy === "image_pan") {
-    sceneLog.info(
-      { query },
-      "Image pan strategy — fetching historical image (Wikimedia-first)",
-    );
+    sceneLog.info("Image pan strategy — fetching historical image with two-pass keywords");
 
-    // fetchHistoricalImageCandidates never throws — returns [] at worst.
-    const candidates = await fetchHistoricalImageCandidates(query, sceneLog);
+    // Use two-pass fallback chain
+    const { candidates, keywordsUsed, fallbackAttempted } = await fetchCandidatesWithFallbackKeywords(scene, sceneLog);
 
     if (candidates.length === 0) {
-      sceneLog.error(
-        { query },
-        "No historical image candidates found — using fallback image",
+      sceneLog.warn("Image pan: No candidates found — using generic fallback");
+      const fallbackAsset = await buildFallbackAsset(
+        scene,
+        contract?.assetFallback?.searchKeywords || scene.visualPrompt,
+        "no_historical_images",
+        log,
+        useWikimedia,
+        allowQuoteCards
       );
-      return [await buildFallbackAsset(scene, query, "image_pan_no_candidates", sceneLog)];
+      const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+      return [downloadedAsset];
     }
 
     const chosen = pickUnusedCandidate(candidates, usedIds);
@@ -1044,9 +1171,10 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     usedIds.add(chosenKey);
 
     const localPath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
+    const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
 
     try {
-      await downloadAsset(chosen.url, localPath, sceneLog);
+      await downloadAsset(chosen.url, localPath, sceneLog, IMAGE_DOWNLOAD_TIMEOUT_MS);
 
       sceneLog.info(
         { query, provider: chosen.provider, providerId: chosen.providerId },
@@ -1058,22 +1186,31 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
         { err: err.message, query },
         "Historical image download failed — using fallback image",
       );
-      return [await buildFallbackAsset(scene, query, "image_pan_download_failed", sceneLog)];
+      const fallbackAsset = await buildFallbackAsset(scene, query, "image_pan_download_failed", sceneLog, useWikimedia, allowQuoteCards);
+      const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+      return [downloadedAsset];
     }
   }
 
   // ── STOCK: video first, image fallback ───────────────────────────────────
-  sceneLog.info({ query }, "Stock strategy — fetching video or image");
+  sceneLog.info("Stock strategy — fetching video or image with two-pass keywords");
 
-  // fetchAssetCandidates never throws — returns [] at worst.
-  const candidates = await fetchAssetCandidates(query, sceneLog);
+  // Use two-pass fallback chain: primary → fallback → generic
+  const { candidates, keywordsUsed, fallbackAttempted } = await fetchCandidatesWithFallbackKeywords(scene, sceneLog);
 
   if (candidates.length === 0) {
     sceneLog.error(
-      { query },
-      "No stock candidates found across any provider — using fallback image",
+      { 
+        primaryKeywords: contract?.assetFallback?.searchKeywords || scene.visualPrompt,
+        fallbackKeywords: contract?.assetFallback?.searchKeywordsFallback || '(none)',
+        fallbackAttempted
+      },
+      "No stock candidates found across any provider (all keywords exhausted) — using fallback image"
     );
-    return [await buildFallbackAsset(scene, query, "stock_no_candidates", sceneLog)];
+    const fallbackQuery = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
+    const fallbackAsset = await buildFallbackAsset(scene, fallbackQuery, "stock_no_candidates", sceneLog, useWikimedia, allowQuoteCards);
+    const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+    return [downloadedAsset];
   }
 
   const chosen = pickUnusedCandidate(candidates, usedIds);
@@ -1092,17 +1229,19 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
 
   // Attempt download — if video download fails/hangs, fall back to image
   try {
-    await downloadAsset(chosen.url, localPath, sceneLog);
+    const timeout = chosen.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS;
+    await downloadAsset(chosen.url, localPath, sceneLog, timeout);
     sceneLog.info(
       {
-        query,
         providerId: chosen.providerId,
         provider: chosen.provider,
         type: chosen.type,
+        keywordsUsed,         // NEW: Track which keywords succeeded
+        fallbackAttempted     // NEW: Track if fallback was needed
       },
-      "Asset downloaded",
+      "Asset downloaded"
     );
-    return [{ ...chosen, localPath }];
+    return [{ ...chosen, localPath, keywordsUsed }]; // Add metadata
   } catch (downloadErr) {
     sceneLog.warn(
       {
@@ -1116,9 +1255,11 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
     // If it was a video that failed, try fetching an image instead
     if (chosen.type === "video") {
       // fetchStandardImageCandidates never throws — returns [] at worst.
+      const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
       const imageCandidates = await fetchStandardImageCandidates(
         query,
         sceneLog,
+        useWikimedia,
       );
 
       if (imageCandidates.length === 0) {
@@ -1126,7 +1267,10 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
           { query },
           "Image fallback returned no candidates — using fallback image",
         );
-        return [await buildFallbackAsset(scene, query, "video_failed_no_image_candidates", sceneLog)];
+        
+        const fallbackAsset = await buildFallbackAsset(scene, query, "video_failed_no_image_candidates", sceneLog, useWikimedia, allowQuoteCards);
+        const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+        return [downloadedAsset];
       }
 
       const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
@@ -1136,7 +1280,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
       const imagePath = path.join(assetDir, `scene_${scene.index}_0.jpg`);
 
       try {
-        await downloadAsset(imageChosen.url, imagePath, sceneLog);
+        await downloadAsset(imageChosen.url, imagePath, sceneLog, IMAGE_DOWNLOAD_TIMEOUT_MS);
 
         sceneLog.info(
           {
@@ -1153,16 +1297,21 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
           "Image fallback also failed — using fallback image",
         );
         // Return a fallback image so the pipeline doesn't crash
-        return [await buildFallbackAsset(scene, query, "video_and_image_download_failed", sceneLog)];
+        const fallbackAsset = await buildFallbackAsset(scene, query, "video_and_image_download_failed", sceneLog, useWikimedia, allowQuoteCards);
+        const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+        return [downloadedAsset];
       }
     }
 
     // Non-video download failed — also fall back to fallback image
+    const query = contract?.assetFallback?.searchKeywords || scene.visualPrompt;
     sceneLog.error(
       { err: downloadErr.message },
       "Download failed — using fallback image",
     );
-    return [await buildFallbackAsset(scene, query, "download_failed", sceneLog)];
+    const fallbackAsset = await buildFallbackAsset(scene, query, "download_failed", sceneLog, useWikimedia, allowQuoteCards);
+    const downloadedAsset = await downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog);
+    return [downloadedAsset];
   }
 }
 
@@ -1182,7 +1331,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null) {
  * unexpected errors, only the specific "no assets found" failure mode
  * that previously had no graceful path.
  */
-async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = null) {
+async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = null, useWikimedia = true, allowQuoteCards = false) {
   const usedIds = new Set();
   const updatedScenes = [];
 
@@ -1198,6 +1347,7 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
         preferVideo: modeConfig.assets.preferVideo,
         videoToImageRatio: modeConfig.assets.videoToImageRatio,
         allowPrimitives: modeConfig.assets.allowPrimitives,
+        useWikimedia,
         primitiveFrequency: modeConfig.assets.primitiveFrequency,
       },
       'Using asset preferences from video mode configuration'
@@ -1214,7 +1364,53 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
       `Processing scene ${i + 1}/${scenes.length}`,
     );
 
-    const assets = await fetchSceneAssets(scene, jobId, usedIds, log, modeConfig);
+    // 🔄 VISUAL CONTINUITY CHECK - Reuse assets from referenced scenes
+    let assets;
+    
+    if (scene.visualContract?.visualContinuity && scene.visualContract.visualContinuity.referenceScene) {
+      const refSceneNum = scene.visualContract.visualContinuity.referenceScene;
+      const repeatedNoun = scene.visualContract.visualContinuity.repeatedNoun;
+      
+      // Find the referenced scene in updatedScenes (already processed)
+      const refScene = updatedScenes.find(s => s.index === refSceneNum - 1);
+      
+      if (refScene && refScene.assets && refScene.assets.length > 0) {
+        // Reuse the asset from the referenced scene for visual continuity
+        log.info(
+          {
+            currentScene: scene.index,
+            referenceScene: refSceneNum,
+            repeatedNoun,
+            reusingAsset: refScene.assets[0].provider,
+          },
+          `🔄 Visual continuity detected - reusing "${repeatedNoun}" asset from scene ${refSceneNum}`
+        );
+        
+        // Clone the asset but keep the original metadata
+        assets = refScene.assets.map(asset => ({
+          ...asset,
+          visualContinuity: {
+            reused: true,
+            originalScene: refSceneNum,
+            repeatedNoun,
+          }
+        }));
+      } else {
+        // Reference scene not found or has no assets - fetch normally
+        log.warn(
+          {
+            currentScene: scene.index,
+            referenceScene: refSceneNum,
+            repeatedNoun,
+          },
+          `⚠️ Visual continuity reference to scene ${refSceneNum} failed - fetching new asset`
+        );
+        assets = await fetchSceneAssets(scene, jobId, usedIds, log, modeConfig, useWikimedia, allowQuoteCards);
+      }
+    } else {
+      // No visual continuity - fetch assets normally
+      assets = await fetchSceneAssets(scene, jobId, usedIds, log, modeConfig, useWikimedia, allowQuoteCards);
+    }
 
     const usedPlaceholder = assets.some(
       (a) => a.type === "primitive" && a.primitive === "quote_card" && a.fallbackReason,

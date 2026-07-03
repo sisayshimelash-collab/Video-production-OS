@@ -53,14 +53,21 @@ export function useJob() {
     }, POLL_INTERVAL_MS)
   }, [stopPolling])
 
-  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider }) => {
+  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards }) => {
     setLoading(true)
     setError(null)
     setJob(null)
     stopPolling()
 
     try {
-      const { data } = await api.post('/jobs', { script, voiceModel, videoMode, ttsProvider })
+      const { data } = await api.post('/jobs', { 
+        script, 
+        voiceModel, 
+        videoMode, 
+        ttsProvider,
+        useWikimedia,
+        allowQuoteCards
+      })
       setJob(data)
       pollJob(data.id)
     } catch (err) {

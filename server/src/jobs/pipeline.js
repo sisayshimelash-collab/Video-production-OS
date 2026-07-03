@@ -5,7 +5,7 @@ const config = require("../config");
 const jobManager = require("./job.manager");
 const { getModeConfig } = require("../config/modes.config");
 const { parseScript } = require("../services/parser/parser.service");
-const { enrichScenesWithGemini } = require("../services/parser/gemini.service");
+const { enrichScenesWithGemini, enrichScenesWithGeminiTwoPass } = require("../services/parser/gemini.service");
 const { analyzeNarrative } = require("../services/narrative/narrative.service");
 const {
   batchDetectEntities,
@@ -88,13 +88,29 @@ async function runPipeline(jobId) {
     // Step 1c: Enrich all scene visual prompts in one Gemini call
     // Now with narrative context to improve prompt quality
     // Falls back to local prompts silently if Gemini is unavailable
-    const enrichedScenes = await enrichScenesWithGemini(
-      job.script,
-      manifest.scenes,
-      config.gemini?.apiKey || "",
-      log,
-      narrativeContext  // Pass narrative context to Gemini
-    );
+    // 
+    // TWO-PASS MODE: Feature flag for gradual rollout of improved keyword generation
+    const USE_TWO_PASS_KEYWORDS = process.env.ENABLE_TWO_PASS_KEYWORDS === 'true' || false;
+    
+    const enrichedScenes = USE_TWO_PASS_KEYWORDS
+      ? await enrichScenesWithGeminiTwoPass(
+          job.script,
+          manifest.scenes,
+          config.gemini?.apiKey || "",
+          log,
+          narrativeContext  // Pass narrative context to Gemini
+        )
+      : await enrichScenesWithGemini(
+          job.script,
+          manifest.scenes,
+          config.gemini?.apiKey || "",
+          log,
+          narrativeContext  // Pass narrative context to Gemini
+        );
+    
+    if (USE_TWO_PASS_KEYWORDS) {
+      log.info({ twoPassMode: true }, "Using TWO-PASS keyword generation (experimental)");
+    }
 
     jobManager.updateProgress(jobId, {
       stage: "parsing",
@@ -105,51 +121,76 @@ async function runPipeline(jobId) {
     // Step 1d: Entity detection pass - identify real entities (people, places, orgs, events)
     // This enables intelligent routing to Wikimedia Commons for actual images
     // CRITICAL: Entity detection must never fail the pipeline - graceful degradation to stock providers
+    // OPTIMIZATION: Skip entity detection entirely if Wikimedia is disabled (saves time and API calls)
     let scenesWithEntities;
-    try {
-      const startEntityDetection = Date.now();
-      scenesWithEntities = await batchDetectEntities(
-        enrichedScenes,
-        job.script,
-        log,
-      );
-      const entityDetectionTime = Date.now() - startEntityDetection;
-
-      // Count detected entities for logging
-      const totalEntities = scenesWithEntities.reduce((sum, scene) => {
-        return sum + (scene.entityDetection?.entities?.length || 0);
-      }, 0);
-
+    
+    if (initialJob.useWikimedia === false) {
+      // Wikimedia disabled - skip entity detection entirely
       log.info(
         {
-          sceneCount: scenesWithEntities.length,
-          totalEntities,
-          timeMs: entityDetectionTime,
-          avgPerScene: Math.round(entityDetectionTime / scenesWithEntities.length),
-        },
-        "Entity detection phase completed"
-      );
-    } catch (err) {
-      // Entity detection failed - set empty entityDetection and continue with stock providers
-      log.warn(
-        {
-          err: err.message,
-          stack: err.stack,
           sceneCount: enrichedScenes.length,
+          reason: "wikimedia_disabled",
         },
-        "Entity detection failed - continuing with stock providers"
+        "Skipping entity detection - Wikimedia disabled by user"
       );
-
-      // Attach empty entityDetection to all scenes to indicate no entities found
+      
+      // Attach empty entityDetection to all scenes
       scenesWithEntities = enrichedScenes.map((scene) => ({
         ...scene,
         entityDetection: {
           entities: [],
-          detectionTimeMs: 0,
-          cached: false,
-          error: err.message,
+          confidence: 0,
+          skipped: true,
+          reason: "wikimedia_disabled",
         },
       }));
+    } else {
+      // Wikimedia enabled - perform entity detection
+      try {
+        const startEntityDetection = Date.now();
+        scenesWithEntities = await batchDetectEntities(
+          enrichedScenes,
+          job.script,
+          log,
+        );
+        const entityDetectionTime = Date.now() - startEntityDetection;
+
+        // Count detected entities for logging
+        const totalEntities = scenesWithEntities.reduce((sum, scene) => {
+          return sum + (scene.entityDetection?.entities?.length || 0);
+        }, 0);
+
+        log.info(
+          {
+            sceneCount: scenesWithEntities.length,
+            totalEntities,
+            timeMs: entityDetectionTime,
+            avgPerScene: Math.round(entityDetectionTime / scenesWithEntities.length),
+          },
+          "Entity detection phase completed"
+        );
+      } catch (err) {
+        // Entity detection failed - set empty entityDetection and continue with stock providers
+        log.warn(
+          {
+            err: err.message,
+            stack: err.stack,
+            sceneCount: enrichedScenes.length,
+          },
+          "Entity detection failed - continuing with stock providers"
+        );
+
+        // Attach empty entityDetection to all scenes to indicate no entities found
+        scenesWithEntities = enrichedScenes.map((scene) => ({
+          ...scene,
+          entityDetection: {
+            entities: [],
+            detectionTimeMs: 0,
+            cached: false,
+            error: err.message,
+          },
+        }));
+      }
     }
 
     // Enrich scenes with narrative context metadata
@@ -215,6 +256,8 @@ async function runPipeline(jobId) {
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
       modeConfig, // Pass mode config for asset selection preferences
+      initialJob.useWikimedia, // Pass Wikimedia setting from job
+      initialJob.allowQuoteCards, // Pass quote card setting from job
     );
 
     jobManager.transitionJob(jobId, "RENDERING", {

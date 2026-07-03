@@ -46,7 +46,7 @@ const ALLOWED_TTS_PROVIDERS = ['edge-tts', 'fish-audio']
  */
 router.post('/', (req, res, next) => {
   try {
-    const { script, voiceModel, videoMode, ttsProvider } = req.body;
+    const { script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards } = req.body;
 
     if (!script || typeof script !== 'string') {
       throw new ValidationError('Request body must include a "script" string field');
@@ -100,7 +100,24 @@ router.post('/', (req, res, next) => {
       );
     }
 
-    const job = jobManager.createJob(trimmed, resolvedVoice, resolvedMode, resolvedProvider);
+    // Validate useWikimedia — default to true if not specified
+    const resolvedUseWikimedia = typeof useWikimedia === 'boolean' 
+      ? useWikimedia 
+      : true;
+
+    // Validate allowQuoteCards — default to false if not specified
+    const resolvedAllowQuoteCards = typeof allowQuoteCards === 'boolean'
+      ? allowQuoteCards
+      : false;
+
+    const job = jobManager.createJob(
+      trimmed, 
+      resolvedVoice, 
+      resolvedMode, 
+      resolvedProvider,
+      resolvedUseWikimedia,
+      resolvedAllowQuoteCards
+    );
 
     // Start pipeline in the background — do NOT await
     // The client polls for updates

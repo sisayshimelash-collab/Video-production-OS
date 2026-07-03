@@ -37,56 +37,59 @@ export function ResourceUsageVisualization({ job }) {
   })
 
   return (
-    <div className="space-y-6 p-4 bg-gradient-to-br from-zinc-50 to-zinc-100 rounded-lg border border-zinc-200 mt-4">
+    <div className="space-y-6 p-6 bg-gradient-to-br from-slate-50 via-white to-slate-50 rounded-xl border border-slate-200 shadow-sm mt-4">
       
       {/* HEADER */}
-      <div className="border-b border-zinc-300 pb-3">
-        <h3 className="text-sm font-semibold text-zinc-800 flex items-center gap-2">
-          <span>📊</span> Resource Distribution
+      <div className="border-b border-slate-200 pb-4">
+        <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
+          <span className="text-lg">📊</span> 
+          <span>Resource Distribution</span>
         </h3>
-        <p className="text-xs text-zinc-500 mt-1">Provider usage across {totalScenes} scenes</p>
+        <p className="text-sm text-slate-600 mt-1">Provider usage across {totalScenes} scenes</p>
       </div>
 
       {/* PROVIDER DISTRIBUTION BAR CHART */}
-      <div className="space-y-3">
-        {/* Wikimedia */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-zinc-700 flex items-center gap-2">
-              <span className="inline-block w-3 h-3 rounded" style={{ backgroundColor: PROVIDER_COLORS.wikimedia }}></span>
-              Wikimedia Commons
-            </label>
-            <span className="text-xs font-semibold text-zinc-800">
-              {wikimediaScenes.percentage}% ({wikimediaScenes.count})
-            </span>
+      <div className="space-y-4">
+        {/* Wikimedia - Only show if it was used */}
+        {wikimediaScenes.count > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                <span className="inline-block w-4 h-4 rounded-md shadow-sm" style={{ backgroundColor: PROVIDER_COLORS.wikimedia }}></span>
+                Wikimedia Commons
+              </label>
+              <span className="text-sm font-semibold text-slate-800 bg-slate-100 px-2.5 py-1 rounded-md">
+                {wikimediaScenes.percentage}% <span className="text-slate-500 font-normal">({wikimediaScenes.count})</span>
+              </span>
+            </div>
+            <div className="h-3 bg-slate-200 rounded-full overflow-hidden shadow-inner">
+              <div
+                className="h-full transition-all duration-500 ease-out"
+                style={{
+                  width: `${wikimediaScenes.percentage}%`,
+                  backgroundColor: PROVIDER_COLORS.wikimedia,
+                }}
+              />
+            </div>
           </div>
-          <div className="h-2 bg-zinc-300 rounded-full overflow-hidden">
-            <div
-              className="h-full transition-all duration-300"
-              style={{
-                width: `${wikimediaScenes.percentage}%`,
-                backgroundColor: PROVIDER_COLORS.wikimedia,
-              }}
-            />
-          </div>
-        </div>
+        )}
 
         {/* Stock Providers Breakdown */}
         {stockScenes.count > 0 && (
           <>
-            <div className="space-y-1">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-zinc-700 flex items-center gap-2">
-                  <span className="inline-block w-3 h-3 rounded" style={{ backgroundColor: '#999' }}></span>
-                  Stock Providers (Total)
+                <label className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                  <span className="inline-block w-4 h-4 rounded-md shadow-sm bg-slate-400"></span>
+                  Stock Providers
                 </label>
-                <span className="text-xs font-semibold text-zinc-800">
-                  {stockScenes.percentage}% ({stockScenes.count})
+                <span className="text-sm font-semibold text-slate-800 bg-slate-100 px-2.5 py-1 rounded-md">
+                  {stockScenes.percentage}% <span className="text-slate-500 font-normal">({stockScenes.count})</span>
                 </span>
               </div>
-              <div className="h-2 bg-zinc-300 rounded-full overflow-hidden">
+              <div className="h-3 bg-slate-200 rounded-full overflow-hidden shadow-inner">
                 <div
-                  className="h-full transition-all duration-300 bg-zinc-400"
+                  className="h-full transition-all duration-500 ease-out bg-slate-400"
                   style={{ width: `${stockScenes.percentage}%` }}
                 />
               </div>
@@ -94,19 +97,21 @@ export function ResourceUsageVisualization({ job }) {
 
             {/* Stock Provider Breakdown */}
             {Object.keys(stockScenes.breakdown).length > 0 && (
-              <div className="ml-6 space-y-2 text-xs">
+              <div className="ml-8 space-y-2.5 text-sm bg-slate-50 p-3 rounded-lg border border-slate-100">
                 {Object.entries(stockScenes.breakdown).map(([provider, count]) => {
                   const percent = ((count / totalScenes) * 100).toFixed(0)
                   return (
                     <div key={provider} className="flex items-center justify-between">
-                      <span className="text-zinc-600 flex items-center gap-2">
+                      <span className="text-slate-700 flex items-center gap-2.5">
                         <span
-                          className="inline-block w-2 h-2 rounded"
+                          className="inline-block w-3 h-3 rounded-md shadow-sm"
                           style={{ backgroundColor: getProviderColor(provider) }}
                         ></span>
-                        {provider.charAt(0).toUpperCase() + provider.slice(1)}
+                        <span className="font-medium">{provider.charAt(0).toUpperCase() + provider.slice(1)}</span>
                       </span>
-                      <span className="text-zinc-700 font-medium">{percent}% ({count})</span>
+                      <span className="text-slate-700 font-semibold bg-white px-2 py-0.5 rounded-md text-xs">
+                        {percent}% <span className="text-slate-500 font-normal">({count})</span>
+                      </span>
                     </div>
                   )
                 })}
@@ -117,14 +122,14 @@ export function ResourceUsageVisualization({ job }) {
 
         {/* Black Background Fallbacks */}
         {blackBackgroundScenes.count > 0 && (
-          <div className="space-y-1 p-2 bg-red-50 rounded border border-red-100">
+          <div className="space-y-2 p-3 bg-red-50 rounded-lg border border-red-200 shadow-sm">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-red-700 flex items-center gap-2">
-                <span className="inline-block w-3 h-3 rounded" style={{ backgroundColor: PROVIDER_COLORS.primitive }}></span>
+              <label className="text-sm font-medium text-red-700 flex items-center gap-2">
+                <span className="inline-block w-4 h-4 rounded-md shadow-sm" style={{ backgroundColor: PROVIDER_COLORS.primitive }}></span>
                 Black Background (Fallback)
               </label>
-              <span className="text-xs font-semibold text-red-800">
-                {Math.round((blackBackgroundScenes.count / totalScenes) * 100)}% ({blackBackgroundScenes.count})
+              <span className="text-sm font-semibold text-red-800 bg-red-100 px-2.5 py-1 rounded-md">
+                {Math.round((blackBackgroundScenes.count / totalScenes) * 100)}% <span className="font-normal">({blackBackgroundScenes.count})</span>
               </span>
             </div>
           </div>
@@ -132,13 +137,13 @@ export function ResourceUsageVisualization({ job }) {
 
         {/* Failed Scenes */}
         {failedScenes.count > 0 && (
-          <div className="space-y-1 p-2 bg-orange-50 rounded border border-orange-100">
+          <div className="space-y-2 p-3 bg-orange-50 rounded-lg border border-orange-200 shadow-sm">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-orange-700 flex items-center gap-2">
-                ⚠️ Failed (No Asset)
+              <label className="text-sm font-medium text-orange-700 flex items-center gap-2">
+                <span className="text-base">⚠️</span> Failed (No Asset)
               </label>
-              <span className="text-xs font-semibold text-orange-800">
-                {Math.round((failedScenes.count / totalScenes) * 100)}% ({failedScenes.count})
+              <span className="text-sm font-semibold text-orange-800 bg-orange-100 px-2.5 py-1 rounded-md">
+                {Math.round((failedScenes.count / totalScenes) * 100)}% <span className="font-normal">({failedScenes.count})</span>
               </span>
             </div>
           </div>
@@ -147,15 +152,18 @@ export function ResourceUsageVisualization({ job }) {
 
       {/* ENTITY DETECTION SUMMARY */}
       {allEntities.size > 0 && (
-        <div className="border-t border-zinc-300 pt-3 space-y-2">
-          <h4 className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-            <span>🏷️</span> Detected Entities ({allEntities.size})
+        <div className="border-t border-slate-200 pt-4 space-y-3">
+          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+            <span className="text-base">🏷️</span> Detected Entities 
+            <span className="text-xs font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+              {allEntities.size}
+            </span>
           </h4>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {Array.from(allEntities).map(entity => (
               <span
                 key={entity}
-                className="px-2 py-1 text-xs bg-blue-100 text-blue-800 rounded-full border border-blue-200"
+                className="px-3 py-1.5 text-sm bg-blue-50 text-blue-700 rounded-lg border border-blue-200 font-medium shadow-sm hover:shadow-md transition-shadow"
               >
                 {entity}
               </span>
@@ -165,41 +173,44 @@ export function ResourceUsageVisualization({ job }) {
       )}
 
       {/* SCENE-BY-SCENE BREAKDOWN */}
-      <div className="border-t border-zinc-300 pt-3 space-y-2">
-        <h4 className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-          <span>📹</span> Scene Breakdown ({sceneDetails.length} scenes)
+      <div className="border-t border-slate-200 pt-4 space-y-3">
+        <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+          <span className="text-base">📹</span> Scene Breakdown 
+          <span className="text-xs font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+            {sceneDetails.length} scenes
+          </span>
         </h4>
-        <div className="max-h-64 overflow-y-auto space-y-1">
+        <div className="max-h-72 overflow-y-auto space-y-2 pr-2">
           {sceneDetails.map((scene, idx) => (
             <div
               key={idx}
-              className="flex items-start gap-2 p-2 bg-white rounded border border-zinc-200 text-xs"
+              className="flex items-start gap-3 p-3 bg-white rounded-lg border border-slate-200 text-sm shadow-sm hover:shadow-md transition-shadow"
             >
-              <div className="flex-shrink-0 font-mono font-semibold text-zinc-500 w-6 text-right">
+              <div className="flex-shrink-0 font-mono font-bold text-slate-400 w-6 text-center bg-slate-50 rounded px-1">
                 {scene.index}
               </div>
-              <div className="flex-shrink-0 w-4">
+              <div className="flex-shrink-0 w-5 flex items-center justify-center">
                 {scene.provider === 'wikimedia' && (
-                  <span title="Wikimedia Commons" className="text-base">✓</span>
+                  <span title="Wikimedia Commons" className="text-xl">✓</span>
                 )}
                 {scene.provider === 'primitive' && scene.fallbackReason === 'all_providers_failed' && (
-                  <span title="Failed - Black background" className="text-base">✗</span>
+                  <span title="Failed - Black background" className="text-xl text-red-500">✗</span>
                 )}
                 {scene.provider && scene.provider !== 'wikimedia' && scene.provider !== 'primitive' && (
                   <span
-                    className="inline-block w-3 h-3 rounded"
+                    className="inline-block w-4 h-4 rounded-md shadow-sm"
                     style={{ backgroundColor: getProviderColor(scene.provider) }}
                     title={scene.provider}
                   ></span>
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="font-mono text-zinc-600">
+                <div className="font-medium text-slate-700">
                   {scene.provider ? (
                     <>
-                      <span className="font-medium">{scene.provider}</span>
+                      <span className="capitalize">{scene.provider}</span>
                       {scene.entities.length > 0 && (
-                        <span className="text-zinc-500 ml-2">
+                        <span className="text-slate-500 font-normal ml-2">
                           — {scene.entities.join(', ')}
                         </span>
                       )}
@@ -209,10 +220,10 @@ export function ResourceUsageVisualization({ job }) {
                   )}
                 </div>
                 {scene.fallbackReason && (
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {scene.fallbackReason === 'wikimedia_search_returned_0_results' && 'No Wikimedia results'}
-                    {scene.fallbackReason === 'all_providers_failed' && 'All providers failed'}
-                    {scene.fallbackReason === 'no_entities_detected' && 'No entities detected'}
+                  <div className="text-xs text-slate-500 mt-1 bg-slate-50 px-2 py-0.5 rounded inline-block">
+                    {scene.fallbackReason === 'wikimedia_search_returned_0_results' && '📭 No Wikimedia results'}
+                    {scene.fallbackReason === 'all_providers_failed' && '⚠️ All providers failed'}
+                    {scene.fallbackReason === 'no_entities_detected' && 'ℹ️ No entities detected'}
                   </div>
                 )}
               </div>
@@ -222,33 +233,36 @@ export function ResourceUsageVisualization({ job }) {
       </div>
 
       {/* ALERTS AND RECOMMENDATIONS */}
-      {(blackBackgroundScenes.count > 0 || failedScenes.count > 0) && (
-        <div className="border-t border-zinc-300 pt-3 space-y-2">
-          <h4 className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-            ⚠️ Issues Found
+      {(blackBackgroundScenes.count > 0 || failedScenes.count > 0 || allEntities.size === 0) && (
+        <div className="border-t border-slate-200 pt-4 space-y-3">
+          <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+            <span className="text-base">⚠️</span> Issues Found
           </h4>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {blackBackgroundScenes.count > 0 && (
-              <div className="p-2 bg-red-50 rounded border border-red-100">
-                <p className="text-xs text-red-800">
-                  <strong>{blackBackgroundScenes.count} scenes</strong> used black background fallback.
+              <div className="p-3 bg-red-50 rounded-lg border border-red-200 shadow-sm">
+                <p className="text-sm text-red-800">
+                  <strong className="font-semibold">{blackBackgroundScenes.count} scenes</strong> used black background fallback.
                   This occurs when no Wikimedia or stock images were found.
                 </p>
               </div>
             )}
             {failedScenes.count > 0 && (
-              <div className="p-2 bg-orange-50 rounded border border-orange-100">
-                <p className="text-xs text-orange-800">
-                  <strong>{failedScenes.count} scenes</strong> failed to get any asset.
+              <div className="p-3 bg-orange-50 rounded-lg border border-orange-200 shadow-sm">
+                <p className="text-sm text-orange-800">
+                  <strong className="font-semibold">{failedScenes.count} scenes</strong> failed to get any asset.
                   Check server logs for details.
                 </p>
               </div>
             )}
             {allEntities.size === 0 && (
-              <div className="p-2 bg-yellow-50 rounded border border-yellow-100">
-                <p className="text-xs text-yellow-800">
-                  ℹ️ <strong>No entities detected</strong> in any scene.
-                  Check server logs for "ENTITY DETECTION:" messages and verify Gemini API key is configured.
+              <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 shadow-sm">
+                <p className="text-sm text-blue-800 flex items-start gap-2">
+                  <span className="flex-shrink-0">ℹ️</span>
+                  <span>
+                    <strong className="font-semibold">No entities detected</strong> in any scene.
+                    Check server logs for "ENTITY DETECTION:" messages and verify Gemini API key is configured.
+                  </span>
                 </p>
               </div>
             )}

@@ -62,13 +62,15 @@ function persistJob(job) {
 /**
  * Creates a new job, persists it to disk, and returns it.
  *
- * @param {string}      script       - The raw script text
- * @param {string|null} voiceModel   - edge-tts voice ID (null = use .env default)
- * @param {string}      videoMode    - Video mode ID (documentary, short, podcast, etc.)
- * @param {string}      ttsProvider  - TTS provider (edge-tts, fish-audio, etc.)
+ * @param {string}      script            - The raw script text
+ * @param {string|null} voiceModel        - edge-tts voice ID (null = use .env default)
+ * @param {string}      videoMode         - Video mode ID (documentary, short, podcast, etc.)
+ * @param {string}      ttsProvider       - TTS provider (edge-tts, fish-audio, etc.)
+ * @param {boolean}     useWikimedia      - Whether to use Wikimedia Commons (default: true)
+ * @param {boolean}     allowQuoteCards   - Whether to allow quote card fallbacks (default: false)
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null) {
+function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false) {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -78,9 +80,11 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     createdAt: now,
     updatedAt: now,
     script,
-    voiceModel,   // stored so pipeline can read it without re-parsing the request
-    videoMode,    // stored so pipeline can apply mode-specific settings
-    ttsProvider,  // stored so pipeline can use the selected TTS provider
+    voiceModel,        // stored so pipeline can read it without re-parsing the request
+    videoMode,         // stored so pipeline can apply mode-specific settings
+    ttsProvider,       // stored so pipeline can use the selected TTS provider
+    useWikimedia,      // stored so pipeline can enable/disable Wikimedia provider
+    allowQuoteCards,   // stored so pipeline can enable/disable quote card fallbacks
     scenes: [],
     outputPath: null,
     thumbnailPath: null,
@@ -95,7 +99,7 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
   ensureJobDirs(id);
   persistJob(job);
 
-  logger.info({ jobId: id, videoMode }, 'Job created');
+  logger.info({ jobId: id, videoMode, useWikimedia, allowQuoteCards }, 'Job created');
   return job;
 }
 

@@ -421,6 +421,100 @@ const VIDEO_MODES = {
       outputFormat: 'mp4',
     },
   },
+
+  /**
+   * NOSTALGIA MODE
+   * "Vanished Everyday Life" documentaries for mature audiences (40+ Tier-1 countries)
+   * Optimized for: Wistful reflection, historical accuracy, slower pacing for mature demographic
+   */
+  nostalgia: {
+    id: 'nostalgia',
+    label: 'Nostalgia',
+    description: 'Wistful period documentaries with authentic vintage aesthetics for mature audiences',
+    
+    aspectRatio: '16:9',
+    resolution: { width: 1920, height: 1080 },
+    fps: 30,
+    
+    // Timing - SLOWER for mature demographic
+    timing: {
+      averageSceneDuration: 9, // Longer than standard documentary (8s)
+      minSceneDuration: 4.5, // UP from standard 3-4s - allows mature audience to process nostalgic imagery
+      maxSceneDuration: 25, // Extended for reflective moments
+      pacingMultiplier: 0.85, // 15% slower than standard - deliberate, contemplative
+    },
+    
+    // Visual style - Authentic period aesthetic
+    visual: {
+      transitionStyle: 'crossfade', // Smooth, nostalgic transitions
+      transitionDuration: 1.2, // Longer, more gentle transitions
+      kenBurnsIntensity: 'light', // Subtle movement - let the nostalgia speak
+      kenBurnsMaxDuration: 35, // Longer holds on period images
+      zoomSpeed: 0.0005, // Very slow, contemplative zoom
+      cameraMovement: 'slow_pan', // Gentle, reflective
+      colorGrading: 'vintage', // Warm tones, slight grain, period feel
+    },
+    
+    // Asset preferences - STRICT vintage/archival focus
+    assets: {
+      preferVideo: false, // Archival photos more authentic than stock video
+      preferWikimedia: true, // PRIORITY: Real historical/vintage images
+      videoToImageRatio: 0.3, // 70% images (vintage photos), 30% video (archival footage)
+      allowPrimitives: false, // DISABLED - Pure vintage authenticity
+      primitiveFrequency: 0,
+      // SPECIAL: Temporal filtering enabled (enforces vintage/archival keywords)
+      temporalFiltering: true,
+      requireVintageQualifiers: true, // Force "vintage", "1970s", etc. in ALL searches
+    },
+    
+    // Captions - Mature, readable
+    captions: {
+      enabled: true,
+      placement: 'bottom',
+      fontSize: 50, // Slightly larger for mature eyes
+      fontWeight: 'normal', // Not bold - softer, more elegant
+      backgroundColor: 'black@0.6', // Subtle, not harsh
+      textColor: 'white',
+      maxCharsPerLine: 40, // Shorter lines, easier reading
+      linesPerScene: 2,
+      animationStyle: 'fade_in', // Gentle, not jarring
+    },
+    
+    // Voice/Audio - CINEMATIC VOICE PROFILE for mature demographic
+    voice: {
+      pacingMultiplier: 0.85, // 15% slower speech - deliberate, reflective
+      recommendedVoices: ['en-US-ChristopherNeural', 'en-US-BrianNeural'], // Warm, mature voices
+      pauseBetweenScenes: 0.9, // Longer pauses for reflection
+      pauseAtSentenceBoundaries: true, // Natural narrative breathing
+      // AUDIO MASTERING PROFILE
+      audioMastering: {
+        warmthBoost: 150, // Hz - Boost warm frequencies for nostalgic tone
+        bassEnhancement: +3, // dB - Richer, fuller voice
+        trebleRolloff: -1, // dB - Softer highs, less harsh
+        compressionRatio: 2.5, // Gentle compression for consistent warmth
+        addSubtleReverb: true, // Light reverb for cinematic depth
+      },
+    },
+    
+    // Rendering - High quality for mature, discerning audience
+    rendering: {
+      preset: 'slow', // Higher quality - this demographic values authenticity
+      crf: 21, // Better quality than standard (23)
+      pixelFormat: 'yuv420p',
+      audioBitrate: '256k', // Higher audio quality for voice clarity
+      outputFormat: 'mp4',
+    },
+    
+    // SPECIAL RULES FOR THIS MODE
+    specialRules: {
+      nostalgiaMode: true, // Activates RULE 18 in Gemini prompt
+      eraDetection: true, // Auto-detect era from script (1950s, 1970s, etc.)
+      modernTechExclusion: true, // Forbid smartphones, modern cars, etc.
+      authenticityPriority: 'high', // Prioritize archival over modern stock
+      demographicTarget: '40+', // Mature audience
+      emotionalTone: 'wistful_reflection', // Guide visual selection
+    },
+  },
 };
 
 /**

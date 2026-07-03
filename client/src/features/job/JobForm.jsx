@@ -101,6 +101,8 @@ export function JobForm({ onSubmit, disabled }) {
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
   const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
+  const [useWikimedia, setUseWikimedia] = useState(true) // Wikimedia enabled by default
+  const [allowQuoteCards, setAllowQuoteCards] = useState(false) // Quote cards disabled by default
   const [modes, setModes]           = useState([])
   const [loadingModes, setLoadingModes] = useState(true)
 
@@ -136,7 +138,7 @@ export function JobForm({ onSubmit, disabled }) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
-      onSubmit({ script: trimmed, voiceModel, videoMode, ttsProvider })
+      onSubmit({ script: trimmed, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards })
     }
   }
 
@@ -335,6 +337,80 @@ export function JobForm({ onSubmit, disabled }) {
             </p>
           </div>
         )}
+
+        {/* Wikimedia Commons Toggle */}
+        <div className="flex items-center justify-between pt-2 border-t border-zinc-200">
+          <div className="flex flex-col gap-0.5">
+            <label
+              htmlFor="wikimedia-toggle"
+              className="text-xs font-medium text-zinc-600 cursor-pointer"
+            >
+              Wikimedia Commons Images
+            </label>
+            <p className="text-[11px] text-zinc-400 leading-snug">
+              Real historical photos and entity images
+            </p>
+          </div>
+          
+          <button
+            type="button"
+            id="wikimedia-toggle"
+            role="switch"
+            aria-checked={useWikimedia}
+            onClick={() => setUseWikimedia(!useWikimedia)}
+            disabled={disabled}
+            className={`
+              relative inline-flex h-6 w-11 items-center rounded-full
+              transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-400 focus:ring-offset-2
+              disabled:opacity-50 disabled:cursor-not-allowed
+              ${useWikimedia ? 'bg-zinc-900' : 'bg-zinc-300'}
+            `}
+          >
+            <span
+              className={`
+                inline-block h-4 w-4 transform rounded-full bg-white transition-transform
+                ${useWikimedia ? 'translate-x-6' : 'translate-x-1'}
+              `}
+            />
+          </button>
+        </div>
+
+        {/* Quote Card Fallback Toggle */}
+        <div className="flex items-center justify-between pt-2 border-t border-zinc-200">
+          <div className="flex flex-col gap-0.5">
+            <label
+              htmlFor="quote-card-toggle"
+              className="text-xs font-medium text-zinc-600 cursor-pointer"
+            >
+              Allow Quote Card Fallbacks
+            </label>
+            <p className="text-[11px] text-zinc-400 leading-snug">
+              Use text quotes when no images found (shows black screen if disabled)
+            </p>
+          </div>
+          
+          <button
+            type="button"
+            id="quote-card-toggle"
+            role="switch"
+            aria-checked={allowQuoteCards}
+            onClick={() => setAllowQuoteCards(!allowQuoteCards)}
+            disabled={disabled}
+            className={`
+              relative inline-flex h-6 w-11 items-center rounded-full
+              transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-400 focus:ring-offset-2
+              disabled:opacity-50 disabled:cursor-not-allowed
+              ${allowQuoteCards ? 'bg-zinc-900' : 'bg-zinc-300'}
+            `}
+          >
+            <span
+              className={`
+                inline-block h-4 w-4 transform rounded-full bg-white transition-transform
+                ${allowQuoteCards ? 'translate-x-6' : 'translate-x-1'}
+              `}
+            />
+          </button>
+        </div>
       </div>
 
       <button
