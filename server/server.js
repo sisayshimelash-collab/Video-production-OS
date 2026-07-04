@@ -6,6 +6,7 @@ const config = require('./src/config');
 const logger = require('./src/lib/logger');
 const app = require('./src/app');
 const { validateFFmpeg } = require('./src/services/video/ffmpeg.helper');
+const { testConnection } = require('./src/db/connection');
 const fs = require('fs');
 
 // ─── Process-level crash guards ───────────────────────────────────────────────
@@ -33,6 +34,15 @@ async function start() {
   fs.mkdirSync(config.storage.exports, { recursive: true });
 
   logger.info({ storageRoot: config.storage.root }, 'Storage directories ready');
+
+  // Test MySQL database connection
+  try {
+    await testConnection();
+    logger.info('MySQL database connection validated');
+  } catch (err) {
+    logger.warn({ err: err.message }, 'MySQL connection failed — niche management will be unavailable');
+    // Don't exit - allow server to run without niche management
+  }
 
   // Validate FFmpeg before accepting any jobs
   try {

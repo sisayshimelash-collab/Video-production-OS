@@ -8,12 +8,13 @@ const TERMINAL_STATES = ['COMPLETE', 'FAILED', 'CANCELLED']
  * useJob — manages the full lifecycle of a single video generation job.
  *
  * Usage:
- *   const { job, loading, error, startJob, reset } = useJob()
+ *   const { job, loading, error, startJob, reset, refreshJob } = useJob()
  *
  * - Call startJob(script) to create a new job and begin polling.
  * - The hook polls every 2.5s until the job reaches a terminal state.
  * - Polling stops automatically on unmount (no memory leaks).
  * - Call reset() to clear state and start over.
+ * - Call refreshJob() to manually refresh job data (e.g., after keyword approval).
  */
 export function useJob() {
   const [job, setJob] = useState(null)
@@ -45,6 +46,11 @@ export function useJob() {
             setError(data.error?.message || 'Job failed for an unknown reason')
           }
         }
+        
+        // Stop polling when job reaches KEYWORD_REVIEW (waiting for user action)
+        if (data.status === 'KEYWORD_REVIEW') {
+          stopPolling()
+        }
       } catch (err) {
         // Don't stop polling on a transient network error —
         // the server may have briefly restarted
@@ -53,7 +59,7 @@ export function useJob() {
     }, POLL_INTERVAL_MS)
   }, [stopPolling])
 
-  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards }) => {
+  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards, customPrompt, nicheId }) => {
     setLoading(true)
     setError(null)
     setJob(null)
@@ -66,7 +72,9 @@ export function useJob() {
         videoMode, 
         ttsProvider,
         useWikimedia,
-        allowQuoteCards
+        allowQuoteCards,
+        customPrompt,
+        nicheId
       })
       setJob(data)
       pollJob(data.id)
@@ -84,5 +92,21 @@ export function useJob() {
     setLoading(false)
   }, [stopPolling])
 
-  return { job, loading, error, startJob, reset }
+  const refreshJob = useCallback(async () => {
+    if (!job) return
+    
+    try {
+      const { data } = await api.get(`/jobs/${job.id}`)
+      setJob(data)
+      
+      // If job moved out of KEYWORD_REVIEW, restart polling
+      if (data.status !== 'KEYWORD_REVIEW' && !TERMINAL_STATES.includes(data.status)) {
+        pollJob(data.id)
+      }
+    } catch (err) {
+      console.error('Failed to refresh job:', err.message)
+    }
+  }, [job, pollJob])
+
+  return { job, loading, error, startJob, reset, refreshJob }
 }

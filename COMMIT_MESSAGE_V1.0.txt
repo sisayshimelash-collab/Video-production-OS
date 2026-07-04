@@ -1,0 +1,134 @@
+feat: Complete v1.0 - Production ready with full content management system
+
+Major Features Added:
+- Database-driven niche management with custom AI prompts
+- Custom voice library (UI-driven, no .env editing)
+- Hierarchical content organization (Niche → Pillar → Content)
+- Direct video generation from content library
+- Storage management with bulk delete
+
+Database (6 tables):
+- niches - Content channels/niches
+- niche_prompts - Versioned AI prompts per niche
+- prompt_usage_log - Prompt usage tracking
+- custom_voices - User-defined TTS voices
+- content_pillars - Content organization themes
+- content_library - Video ideas and scripts with pillar assignment
+
+Backend (44 API endpoints):
+- 8 niche endpoints (CRUD + prompts)
+- 4 voice endpoints (CRUD)
+- 6 pillar endpoints (CRUD + reorder)
+- 8 content endpoints (CRUD + generate + toggle)
+- 7 video endpoints (list + preview + download + bulk delete)
+- 5 asset endpoints (browse + delete)
+- 6 job endpoints (create + status + control)
+
+Frontend (6 tabs):
+- Create - Video generation with real-time monitoring
+- Ideas - Content library with accordion pillar organization
+- Library - Completed videos with preview/download
+- Assets - Media cache browser
+- Niches - Channel management with prompt versioning
+- Settings - Voice management + storage cleanup
+
+Key Capabilities:
+✅ Unlimited niches with custom prompts
+✅ Unlimited custom voices (Fish Audio + Edge TTS)
+✅ Hierarchical content organization (pillars)
+✅ Store 30+ video ideas per niche
+✅ One-click video generation from library
+✅ Completion tracking per content item
+✅ Statistics per niche and pillar
+✅ No .env editing required
+✅ No server restart needed
+✅ Soft delete (recoverable)
+
+Example Workflow:
+1. Create niche "Decision Principles"
+2. Add custom voice for the channel
+3. Configure AI prompt for keyword generation
+4. Create 5 content pillars (Mental Models, Frameworks, etc.)
+5. Store 30 organized video ideas
+6. Click "Generate Video" on any idea
+7. System automatically applies niche config
+8. Monitor job in Create tab
+9. Mark as completed when done
+
+Technical Stack:
+- Backend: Node.js + Express + MySQL
+- Frontend: React + Vite + Tailwind CSS
+- Video: FFmpeg
+- TTS: Edge-TTS + Fish Audio
+- AI: Gemini (narrative intelligence + keyword generation)
+- Assets: Pexels + Unsplash + Wikimedia
+
+Database Schema:
+- Foreign keys with CASCADE DELETE
+- Soft deletes with is_active flags
+- Timestamps (created_at, updated_at)
+- Indexes for performance
+- Connection pooling
+
+Pre-Seeded Data:
+- 5 example niches (Sleep Stories, Sports, Tech, History, Business)
+- 5 example pillars for Decision Principles
+- 3 example content items
+- 2 example custom voices
+
+Files Changed:
+Backend (new):
+- src/db/migrations/*.sql (6 migrations)
+- src/models/niche.model.js
+- src/models/prompt.model.js
+- src/models/voice.model.js
+- src/models/pillar.model.js
+- src/models/content.model.js
+- src/api/routes/niches.routes.js
+- src/api/routes/voices.routes.js
+- src/api/routes/pillars.routes.js
+- src/api/routes/content.routes.js
+
+Backend (updated):
+- src/app.js (route registration)
+- src/api/routes/jobs.routes.js (niche integration)
+- src/api/routes/videos.routes.js (bulk delete)
+- src/jobs/job.manager.js (niche tracking)
+
+Frontend (new):
+- src/features/niches/ (4 components)
+- src/features/voices/ (1 component)
+- src/features/content/ (3 components)
+- src/features/settings/ (1 component - voice section)
+
+Frontend (updated):
+- src/App.jsx (6 tabs: Create, Ideas, Library, Assets, Niches, Settings)
+- src/lib/api.js (all CRUD functions)
+- src/features/job/JobForm.jsx (niche selector)
+- src/features/job/useJob.js (niche support)
+
+Testing:
+✅ All migrations successful
+✅ All syntax validated
+✅ Frontend build successful (93 modules, 366 KB)
+✅ 0 diagnostics errors
+✅ API endpoints working
+✅ Integration tested
+
+Documentation:
+- RELEASE_SUMMARY_V1.0.md (this release)
+- 20+ detailed feature docs (gitignored)
+- README.md, CHANGELOG.md (kept in git)
+
+Breaking Changes:
+- None (new features only)
+
+Migration Required:
+- Yes: Run `node src/db/migrate.js`
+- Creates 6 new tables
+- Adds pillar_id column to content_library
+
+Status: Production Ready ✅
+
+Version: 1.0.0
+Date: January 5, 2026

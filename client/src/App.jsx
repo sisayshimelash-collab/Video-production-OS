@@ -6,17 +6,21 @@ import { VideoPreview } from "./features/preview/VideoPreview";
 import { SceneManifest } from "./features/visualizer/SceneManifest";
 import { VideoLibrary } from "./features/library/VideoLibrary";
 import { AssetBrowser } from "./features/assets/AssetBrowser";
+import { NicheManagement } from "./features/niches/NicheManagement";
+import { Settings } from "./features/settings/Settings";
+import { ContentLibrary } from "./features/content/ContentLibrary";
 
 const ACTIVE_STATES = [
   "CREATED",
   "PARSING",
+  "KEYWORD_REVIEW",
   "FETCHING_ASSETS",
   "GENERATING_VOICE",
   "RENDERING",
 ];
 
 export default function App() {
-  const { job, loading, error, startJob, reset } = useJob();
+  const { job, loading, error, startJob, reset, refreshJob } = useJob();
   const [activeTab, setActiveTab] = useState("create");
 
   const isProcessing = loading || (job && ACTIVE_STATES.includes(job.status));
@@ -70,6 +74,20 @@ export default function App() {
             )}
           </button>
           <button
+            onClick={() => setActiveTab("ideas")}
+            disabled={isActive}
+            className={`px-4 py-2 text-sm font-medium transition-colors relative ${
+              activeTab === "ideas"
+                ? "text-zinc-900"
+                : "text-zinc-400 hover:text-zinc-600"
+            } ${isActive ? "cursor-not-allowed opacity-50" : ""}`}
+          >
+            Ideas
+            {activeTab === "ideas" && (
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-zinc-900" />
+            )}
+          </button>
+          <button
             onClick={() => setActiveTab("library")}
             disabled={isActive}
             className={`px-4 py-2 text-sm font-medium transition-colors relative ${
@@ -97,6 +115,34 @@ export default function App() {
               <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-zinc-900" />
             )}
           </button>
+          <button
+            onClick={() => setActiveTab("niches")}
+            disabled={isActive}
+            className={`px-4 py-2 text-sm font-medium transition-colors relative ${
+              activeTab === "niches"
+                ? "text-zinc-900"
+                : "text-zinc-400 hover:text-zinc-600"
+            } ${isActive ? "cursor-not-allowed opacity-50" : ""}`}
+          >
+            Niches
+            {activeTab === "niches" && (
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-zinc-900" />
+            )}
+          </button>
+          <button
+            onClick={() => setActiveTab("settings")}
+            disabled={isActive}
+            className={`px-4 py-2 text-sm font-medium transition-colors relative ${
+              activeTab === "settings"
+                ? "text-zinc-900"
+                : "text-zinc-400 hover:text-zinc-600"
+            } ${isActive ? "cursor-not-allowed opacity-50" : ""}`}
+          >
+            Settings
+            {activeTab === "settings" && (
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-zinc-900" />
+            )}
+          </button>
         </div>
 
         {/* Tab Content */}
@@ -113,7 +159,7 @@ export default function App() {
             {/* Job status card */}
             {job && (
               <section className="bg-white border border-zinc-100 rounded-xl p-5">
-                <JobStatus job={job} error={error} />
+                <JobStatus job={job} error={error} onJobUpdate={refreshJob} />
               </section>
             )}
 
@@ -133,6 +179,12 @@ export default function App() {
           </>
         )}
 
+        {activeTab === "ideas" && (
+          <section>
+            <ContentLibrary />
+          </section>
+        )}
+
         {activeTab === "library" && (
           <section>
             <VideoLibrary />
@@ -142,6 +194,18 @@ export default function App() {
         {activeTab === "assets" && (
           <section>
             <AssetBrowser />
+          </section>
+        )}
+
+        {activeTab === "niches" && (
+          <section>
+            <NicheManagement />
+          </section>
+        )}
+
+        {activeTab === "settings" && (
+          <section>
+            <Settings />
           </section>
         )}
       </div>

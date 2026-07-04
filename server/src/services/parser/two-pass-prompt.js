@@ -41,11 +41,91 @@ function validateKeywords(keywords) {
 /**
  * Builds the PASS 1 prompt for global script understanding.
  * This is sent ONCE per video to Gemini, replacing the current per-scene keyword generation.
+ * 
+ * @param {string} fullScript - Complete script text
+ * @param {Array} scenes - Array of scene objects
+ * @param {string|null} customPrompt - Optional custom prompt from niche (overrides default behavior)
  */
-function buildTwoPassPrompt(fullScript, scenes) {
+function buildTwoPassPrompt(fullScript, scenes, customPrompt = null) {
   const sceneList = scenes
     .map((s, i) => `LINE ${i + 1}: ${s.text}`)
     .join('\n\n');
+
+  // ═══════════════════════════════════════════════════════════════
+  // IF/ELSE: Custom Prompt Mode vs Default Two-Pass Prompt
+  // ═══════════════════════════════════════════════════════════════
+  
+  if (customPrompt && customPrompt.trim().length > 0) {
+    // ────────────────────────────────────────────────────────────
+    // CUSTOM PROMPT MODE - Use ONLY user's instructions
+    // ────────────────────────────────────────────────────────────
+    return `
+═══════════════════════════════════════════════════════════════
+🎯 CUSTOM PROMPT MODE (TWO-PASS)
+═══════════════════════════════════════════════════════════════
+
+You are following USER-PROVIDED INSTRUCTIONS ONLY.
+Ignore all default system behaviors and rules.
+Follow the user's instructions EXACTLY as written below.
+
+USER INSTRUCTIONS:
+${customPrompt.trim()}
+
+═══════════════════════════════════════════════════════════════
+SCRIPT CONTEXT:
+═══════════════════════════════════════════════════════════════
+
+${fullScript.slice(0, 3000)}${fullScript.length > 3000 ? "\n[...script continues...]" : ""}
+
+═══════════════════════════════════════════════════════════════
+SCENES TO PROCESS (${scenes.length} scenes):
+═══════════════════════════════════════════════════════════════
+
+${sceneList}
+
+═══════════════════════════════════════════════════════════════
+OUTPUT FORMAT (REQUIRED - Two-Pass Schema):
+═══════════════════════════════════════════════════════════════
+
+You MUST return a JSON object with this exact structure (no markdown, no code blocks):
+
+{
+  "summary": {
+    "subject": "Brief subject description following user rules",
+    "narrative_arc": "Story structure summary",
+    "tone": "Emotional tone following user requirements"
+  },
+  "recurring_subjects": [
+    {
+      "subject": "Recurring visual element (following user rules)",
+      "aliases": ["alternative names"],
+      "canonical_keyword": "keyword phrase following user instructions",
+      "explanation": "why this works with user requirements"
+    }
+  ],
+  "scenes": [
+    {
+      "scene": 1,
+      "keywords_primary": "primary keywords following user rules",
+      "keywords_fallback": "fallback keywords",
+      "asset_type": "stock_photo_video",
+      "visual_notes": "brief explanation"
+    }
+  ]
+}
+
+CRITICAL REMINDERS:
+- Follow user instructions EXACTLY
+- ${customPrompt.includes('NEVER') || customPrompt.includes('Never') ? 'Pay special attention to NEVER rules in user instructions' : ''}
+- ${customPrompt.includes('ONLY') || customPrompt.includes('Only') ? 'Pay special attention to ONLY rules in user instructions' : ''}
+- ${customPrompt.includes('BAN') || customPrompt.includes('forbidden') ? 'Strictly enforce all ban lists and forbidden elements' : ''}
+- Output valid JSON only (no extra text)
+`;
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // DEFAULT TWO-PASS PROMPT
+  // ────────────────────────────────────────────────────────────
 
   return `You are a visual asset keyword generator for a YouTube documentary production pipeline.
 

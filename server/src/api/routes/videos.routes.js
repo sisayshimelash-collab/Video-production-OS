@@ -312,4 +312,108 @@ router.delete('/:jobId', (req, res, next) => {
   }
 });
 
+/**
+ * DELETE /api/videos
+ * Bulk delete - clear all videos and assets
+ * 
+ * Query params:
+ * - confirmToken: string (required, must be "DELETE_ALL_VIDEOS")
+ */
+router.delete('/', (req, res, next) => {
+  try {
+    const { confirmToken } = req.query;
+    
+    // Require confirmation to prevent accidental deletion
+    if (confirmToken !== 'DELETE_ALL_VIDEOS') {
+      throw new ValidationError('Confirmation token required. Set confirmToken=DELETE_ALL_VIDEOS');
+    }
+    
+    const allJobs = jobManager.getAllJobs();
+    let deletedCount = 0;
+    let freedBytes = 0;
+    const errors = [];
+    
+    // Helper to calculate directory size
+    function getDirectorySize(dirPath) {
+      let size = 0;
+      try {
+        if (!fs.existsSync(dirPath)) return 0;
+        
+        const files = fs.readdirSync(dirPath, { withFileTypes: true });
+        for (const file of files) {
+          const filePath = path.join(dirPath, file.name);
+          
+          if (file.isDirectory()) {
+            size += getDirectorySize(filePath);
+          } else {
+            const stats = fs.statSync(filePath);
+            size += stats.size;
+          }
+        }
+      } catch (err) {
+        // Ignore errors in size calculation
+      }
+      return size;
+    }
+    
+    for (const job of allJobs) {
+      try {
+        const videoDir = path.join(config.storage.exports, job.id);
+        const jobDir = path.join(config.storage.jobs, job.id);
+        
+        // Calculate sizes
+        const videoSize = getDirectorySize(videoDir);
+        const jobSize = getDirectorySize(jobDir);
+        const totalSize = videoSize + jobSize;
+        
+        // Delete directories
+        if (fs.existsSync(videoDir)) {
+          fs.rmSync(videoDir, { recursive: true, force: true });
+        }
+        
+        if (fs.existsSync(jobDir)) {
+          fs.rmSync(jobDir, { recursive: true, force: true });
+        }
+        
+        // Remove from job manager
+        jobManager.deleteJob(job.id);
+        
+        deletedCount++;
+        freedBytes += totalSize;
+        
+      } catch (err) {
+        errors.push({
+          jobId: job.id,
+          error: err.message
+        });
+        logger.error({ jobId: job.id, error: err.message }, 'Failed to delete job');
+      }
+    }
+    
+    const freedMB = (freedBytes / (1024 * 1024)).toFixed(2);
+    const freedGB = (freedBytes / (1024 * 1024 * 1024)).toFixed(2);
+    
+    logger.info({
+      deletedCount,
+      freedBytes,
+      freedMB,
+      freedGB,
+      errorCount: errors.length
+    }, 'Bulk delete completed');
+    
+    res.json({
+      success: true,
+      message: `Deleted ${deletedCount} jobs and freed ${freedGB} GB`,
+      deletedCount,
+      freedBytes,
+      freedMB: parseFloat(freedMB),
+      freedGB: parseFloat(freedGB),
+      errors: errors.length > 0 ? errors : undefined
+    });
+    
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

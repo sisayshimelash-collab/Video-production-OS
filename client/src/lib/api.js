@@ -34,3 +34,227 @@ api.interceptors.response.use(
 )
 
 export default api
+
+// ─── Niche Management API ─────────────────────────────────────────────────────
+
+/**
+ * Fetch all active niches with their active prompts
+ */
+export async function fetchNiches() {
+  const response = await api.get('/niches')
+  return response.data
+}
+
+/**
+ * Fetch single niche by ID
+ */
+export async function fetchNiche(id) {
+  const response = await api.get(`/niches/${id}`)
+  return response.data
+}
+
+/**
+ * Create new niche with initial prompt
+ */
+export async function createNiche(data) {
+  const response = await api.post('/niches', data)
+  return response.data
+}
+
+/**
+ * Update niche metadata (name, description, icon, voice)
+ */
+export async function updateNiche(id, data) {
+  const response = await api.put(`/niches/${id}`, data)
+  return response.data
+}
+
+/**
+ * Delete niche (soft delete)
+ */
+export async function deleteNiche(id) {
+  const response = await api.delete(`/niches/${id}`)
+  return response.data
+}
+
+/**
+ * Fetch all prompt versions for a niche
+ */
+export async function fetchNichePrompts(nicheId) {
+  const response = await api.get(`/niches/${nicheId}/prompts`)
+  return response.data
+}
+
+/**
+ * Create new prompt version for niche
+ */
+export async function createNichePrompt(nicheId, data) {
+  const response = await api.post(`/niches/${nicheId}/prompts`, data)
+  return response.data
+}
+
+/**
+ * Activate a specific prompt version
+ */
+export async function activatePrompt(nicheId, promptId) {
+  const response = await api.put(`/niches/${nicheId}/prompts/${promptId}/activate`)
+  return response.data
+}
+
+// ─── Video Management API ──────────────────────────────────────────────────────
+
+/**
+ * Delete all videos and clear all assets
+ */
+export async function deleteAllVideos() {
+  const response = await api.delete('/videos?confirmToken=DELETE_ALL_VIDEOS')
+  return response.data
+}
+
+// ─── Voice Management API ──────────────────────────────────────────────────────
+
+/**
+ * Fetch all custom voices
+ */
+export async function fetchVoices() {
+  const response = await api.get('/voices')
+  return response.data
+}
+
+/**
+ * Create new custom voice
+ */
+export async function createVoice(data) {
+  const response = await api.post('/voices', data)
+  return response.data
+}
+
+/**
+ * Update custom voice
+ */
+export async function updateVoice(id, data) {
+  const response = await api.put(`/voices/${id}`, data)
+  return response.data
+}
+
+/**
+ * Delete custom voice
+ */
+export async function deleteVoice(id) {
+  const response = await api.delete(`/voices/${id}`)
+  return response.data
+}
+
+// ─── Content Library API ───────────────────────────────────────────────────────
+
+/**
+ * Fetch content statistics per niche
+ */
+export async function fetchContentStats() {
+  const response = await api.get('/content/stats')
+  return response.data
+}
+
+/**
+ * Fetch all content items (optionally filtered by niche and/or pillar)
+ */
+export async function fetchContent(nicheId = null, pillarId = null) {
+  let url = '/content'
+  const params = []
+  if (nicheId) params.push(`nicheId=${nicheId}`)
+  if (pillarId) params.push(`pillarId=${pillarId}`)
+  if (params.length > 0) url += '?' + params.join('&')
+  
+  const response = await api.get(url)
+  return response.data
+}
+
+/**
+ * Fetch single content item
+ */
+export async function fetchContentItem(id) {
+  const response = await api.get(`/content/${id}`)
+  return response.data
+}
+
+/**
+ * Create new content item
+ */
+export async function createContentItem(data) {
+  const response = await api.post('/content', data)
+  return response.data
+}
+
+/**
+ * Update content item
+ */
+export async function updateContentItem(id, data) {
+  const response = await api.put(`/content/${id}`, data)
+  return response.data
+}
+
+/**
+ * Toggle completion status
+ */
+export async function toggleContentCompletion(id) {
+  const response = await api.patch(`/content/${id}/toggle`)
+  return response.data
+}
+
+/**
+ * Generate video from content item
+ */
+export async function generateFromContent(id) {
+  const response = await api.post(`/content/${id}/generate`)
+  return response.data
+}
+
+/**
+ * Delete content item
+ */
+export async function deleteContentItem(id) {
+  const response = await api.delete(`/content/${id}`)
+  return response.data
+}
+
+// ─── Pillar API ─────────────────────────────────────────────────────────────
+
+/**
+ * Fetch all pillars for a niche
+ */
+export async function fetchPillars(nicheId) {
+  const response = await api.get(`/pillars?nicheId=${nicheId}`)
+  return response.data
+}
+
+/**
+ * Create new pillar
+ */
+export async function createPillar(data) {
+  const response = await api.post('/pillars', data)
+  return response.data
+}
+
+/**
+ * Update pillar
+ */
+export async function updatePillar(id, data) {
+  const response = await api.put(`/pillars/${id}`, data)
+  return response.data
+}
+
+/**
+ * Reorder pillars
+ */
+export async function reorderPillars(nicheId, pillarIds) {
+  const response = await api.post('/pillars/reorder', { nicheId, pillarIds })
+  return response.data
+}
+
+/**
+ * Delete pillar
+ */
+export async function deletePillar(id) {
+  const response = await api.delete(`/pillars/${id}`)
+  return response.data
+}

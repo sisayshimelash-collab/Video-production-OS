@@ -53,8 +53,27 @@ async function runPipeline(jobId) {
   
   log.info({ videoMode: initialJob.videoMode, modeConfig: modeConfig.label }, "Pipeline started with video mode");
 
-  // --- Stage 1: PARSING + PROMPT ENRICHMENT ---
-  try {
+  // If resuming from KEYWORD_REVIEW, skip parsing stage
+  if (initialJob.status === 'KEYWORD_REVIEW') {
+    log.info({ 
+      sceneCount: initialJob.scenes.length,
+      sampleKeywords: initialJob.scenes[0]?.searchKeywords 
+    }, "Resuming pipeline from KEYWORD_REVIEW - using approved keywords");
+    
+    // Important: Preserve the edited scenes when transitioning
+    jobManager.transitionJob(jobId, "GENERATING_VOICE", {
+      scenes: initialJob.scenes, // ← Preserve edited keywords!
+      narrativeContext: initialJob.narrativeContext, // ← Preserve narrative context
+      progress: {
+        stage: "generating_voice",
+        percent: 0,
+        message: "Generating narration...",
+      },
+    });
+    // Continue to GENERATING_VOICE stage below
+  } else {
+    // --- Stage 1: PARSING + PROMPT ENRICHMENT ---
+    try {
     const job = jobManager.transitionJob(jobId, "PARSING", {
       progress: { stage: "parsing", percent: 0, message: "Parsing script..." },
       modeConfig, // Store mode config in job for downstream access
@@ -92,20 +111,35 @@ async function runPipeline(jobId) {
     // TWO-PASS MODE: Feature flag for gradual rollout of improved keyword generation
     const USE_TWO_PASS_KEYWORDS = process.env.ENABLE_TWO_PASS_KEYWORDS === 'true' || false;
     
+    // Pass custom prompt to Gemini if provided
+    const customPromptInstructions = job.customPrompt || null;
+    
+    if (customPromptInstructions) {
+      log.info({ 
+        customPromptLength: customPromptInstructions.length,
+        customPromptPreview: customPromptInstructions.substring(0, 100) + '...'
+      }, "🎯 Pipeline - Using custom AI prompt for keyword generation");
+      console.log('🎯 Pipeline - Custom prompt:', customPromptInstructions.substring(0, 200));
+    } else {
+      console.log('⚠️ Pipeline - No custom prompt found in job state');
+    }
+    
     const enrichedScenes = USE_TWO_PASS_KEYWORDS
       ? await enrichScenesWithGeminiTwoPass(
           job.script,
           manifest.scenes,
           config.gemini?.apiKey || "",
           log,
-          narrativeContext  // Pass narrative context to Gemini
+          narrativeContext,      // Pass narrative context to Gemini
+          customPromptInstructions  // Pass custom prompt to Gemini
         )
       : await enrichScenesWithGemini(
           job.script,
           manifest.scenes,
           config.gemini?.apiKey || "",
           log,
-          narrativeContext  // Pass narrative context to Gemini
+          narrativeContext,      // Pass narrative context to Gemini
+          customPromptInstructions  // Pass custom prompt to Gemini
         );
     
     if (USE_TWO_PASS_KEYWORDS) {
@@ -203,19 +237,27 @@ async function runPipeline(jobId) {
       }
     }));
 
-    jobManager.transitionJob(jobId, "GENERATING_VOICE", {
+    // KEYWORD REVIEW CHECKPOINT - Pause for user approval
+    // User can review and edit keywords before assets are fetched
+    jobManager.transitionJob(jobId, "KEYWORD_REVIEW", {
       scenes: scenesWithNarrative,
       narrativeContext: narrativeContext.themes, // Store themes at job level
       progress: {
-        stage: "generating_voice",
-        percent: 0,
-        message: "Generating narration...",
+        stage: "keyword_review",
+        percent: 100,
+        message: "Keywords ready for review",
       },
     });
-  } catch (err) {
-    log.error({ err }, "Pipeline failed at PARSING stage");
-    jobManager.failJob(jobId, err);
+
+    // Pipeline pauses here - user must approve/edit via PATCH /api/jobs/:id/keywords
+    // The endpoint will transition to GENERATING_VOICE and call runPipeline again
+    log.info({ sceneCount: scenesWithNarrative.length }, "Pipeline paused at KEYWORD_REVIEW - waiting for user approval");
     return;
+    } catch (err) {
+      log.error({ err }, "Pipeline failed at PARSING stage");
+      jobManager.failJob(jobId, err);
+      return;
+    }
   }
 
   // --- Stage 2: GENERATING VOICE (MOVED BEFORE ASSETS) ---

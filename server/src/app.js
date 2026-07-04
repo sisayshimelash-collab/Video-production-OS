@@ -7,6 +7,10 @@ const errorHandler = require('./api/middleware/errorHandler');
 const jobsRoutes = require('./api/routes/jobs.routes');
 const videosRoutes = require('./api/routes/videos.routes');
 const assetsRoutes = require('./api/routes/assets.routes');
+const nichesRoutes = require('./api/routes/niches.routes');
+const voicesRoutes = require('./api/routes/voices.routes');
+const pillarsRoutes = require('./api/routes/pillars.routes');
+const contentRoutes = require('./api/routes/content.routes');
 
 const app = express();
 
@@ -33,6 +37,10 @@ app.get('/health', (req, res) => {
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/videos', videosRoutes);
 app.use('/api/assets', assetsRoutes);
+app.use('/api/niches', nichesRoutes);
+app.use('/api/voices', voicesRoutes);
+app.use('/api/pillars', pillarsRoutes);
+app.use('/api/content', contentRoutes);
 
 // 404 handler — must be after all routes
 app.use((req, res) => {

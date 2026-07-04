@@ -20,7 +20,8 @@ const { NotFoundError } = require('../lib/errors');
  */
 const STATE_TRANSITIONS = {
   CREATED: ['PARSING', 'CANCELLED'],
-  PARSING: ['GENERATING_VOICE', 'FAILED', 'CANCELLED'], // ← Changed to allow GENERATING_VOICE
+  PARSING: ['KEYWORD_REVIEW', 'GENERATING_VOICE', 'FAILED', 'CANCELLED'], // ← Allow KEYWORD_REVIEW or skip to GENERATING_VOICE
+  KEYWORD_REVIEW: ['GENERATING_VOICE', 'FAILED', 'CANCELLED'], // ← New state for keyword approval
   GENERATING_VOICE: ['FETCHING_ASSETS', 'FAILED', 'CANCELLED'], // ← Changed to allow FETCHING_ASSETS
   FETCHING_ASSETS: ['RENDERING', 'FAILED', 'CANCELLED'], // ← Changed to allow RENDERING
   RENDERING: ['COMPLETE', 'FAILED', 'CANCELLED'],
@@ -63,14 +64,17 @@ function persistJob(job) {
  * Creates a new job, persists it to disk, and returns it.
  *
  * @param {string}      script            - The raw script text
- * @param {string|null} voiceModel        - edge-tts voice ID (null = use .env default)
+ * @param {string|null} voiceModel        - edge-tts voice ID or Fish Audio reference ID (null = use .env default)
  * @param {string}      videoMode         - Video mode ID (documentary, short, podcast, etc.)
  * @param {string}      ttsProvider       - TTS provider (edge-tts, fish-audio, etc.)
  * @param {boolean}     useWikimedia      - Whether to use Wikimedia Commons (default: true)
  * @param {boolean}     allowQuoteCards   - Whether to allow quote card fallbacks (default: false)
+ * @param {string|null} customPrompt      - Custom AI prompt for keyword generation (optional)
+ * @param {number|null} nicheId           - Niche ID from database (optional)
+ * @param {string|null} nicheName         - Niche name for display (optional)
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false) {
+function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null) {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -85,6 +89,9 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     ttsProvider,       // stored so pipeline can use the selected TTS provider
     useWikimedia,      // stored so pipeline can enable/disable Wikimedia provider
     allowQuoteCards,   // stored so pipeline can enable/disable quote card fallbacks
+    customPrompt,      // stored so pipeline can pass to Gemini enrichment
+    nicheId,           // stored for analytics and prompt usage tracking
+    nicheName,         // stored for display in UI
     scenes: [],
     outputPath: null,
     thumbnailPath: null,
@@ -99,7 +106,15 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
   ensureJobDirs(id);
   persistJob(job);
 
-  logger.info({ jobId: id, videoMode, useWikimedia, allowQuoteCards }, 'Job created');
+  logger.info({ 
+    jobId: id, 
+    videoMode, 
+    useWikimedia, 
+    allowQuoteCards, 
+    hasCustomPrompt: !!customPrompt,
+    nicheId,
+    nicheName
+  }, 'Job created');
   return job;
 }
 

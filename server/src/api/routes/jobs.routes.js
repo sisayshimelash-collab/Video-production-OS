@@ -4,6 +4,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const config = require('../../config');
+const logger = require('../../lib/logger');
 const { ValidationError } = require('../../lib/errors');
 const jobManager = require('../../jobs/job.manager');
 const { runPipeline } = require('../../jobs/pipeline');
@@ -44,9 +45,9 @@ const ALLOWED_TTS_PROVIDERS = ['edge-tts', 'fish-audio']
  * The pipeline runs asynchronously — the client should poll
  * GET /api/jobs/:id to track progress.
  */
-router.post('/', (req, res, next) => {
+router.post('/', async (req, res, next) => {
   try {
-    const { script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards } = req.body;
+    const { script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards, customPrompt, nicheId } = req.body;
 
     if (!script || typeof script !== 'string') {
       throw new ValidationError('Request body must include a "script" string field');
@@ -61,10 +62,104 @@ router.post('/', (req, res, next) => {
       throw new ValidationError('Script exceeds maximum length of 50,000 characters');
     }
 
+    // ═══════════════════════════════════════════════════════════════
+    // NICHE-BASED CONFIGURATION (NEW)
+    // ═══════════════════════════════════════════════════════════════
+    let resolvedNicheId = null;
+    let nicheData = null;
+    let resolvedCustomPrompt = null;
+    let resolvedProvider = ttsProvider;
+    let resolvedVoice = voiceModel;
+
+    console.log('🔍 jobs.routes.js - Received request:', {
+      nicheId,
+      nicheIdType: typeof nicheId,
+      customPrompt: customPrompt ? `${customPrompt.substring(0, 50)}...` : null,
+      voiceModel,
+      ttsProvider
+    });
+
+    // Check if user selected a niche
+    if (nicheId && typeof nicheId === 'number') {
+      const nicheModel = require('../../models/niche.model');
+      
+      try {
+        console.log('📦 jobs.routes.js - Loading niche from DB:', nicheId);
+        nicheData = await nicheModel.getNicheById(nicheId);
+        console.log('✅ jobs.routes.js - Niche loaded:', {
+          id: nicheData?.id,
+          name: nicheData?.name,
+          hasActivePrompt: !!nicheData?.activePrompt,
+          promptLength: nicheData?.activePrompt?.promptText?.length || 0
+        });
+        
+        if (!nicheData) {
+          throw new ValidationError(`Niche with ID ${nicheId} not found`);
+        }
+
+        if (!nicheData.isActive) {
+          throw new ValidationError(`Niche "${nicheData.name}" is not active`);
+        }
+
+        if (!nicheData.activePrompt) {
+          throw new ValidationError(`Niche "${nicheData.name}" has no active prompt`);
+        }
+
+        resolvedNicheId = nicheId;
+        resolvedCustomPrompt = nicheData.activePrompt.promptText;
+        
+        console.log('✅ jobs.routes.js - Resolved custom prompt from DB:', {
+          promptLength: resolvedCustomPrompt.length,
+          promptPreview: resolvedCustomPrompt.substring(0, 100) + '...'
+        });
+        
+        // Use niche's voice configuration (unless explicitly overridden)
+        if (!ttsProvider) {
+          resolvedProvider = nicheData.voiceProvider || config.tts.provider;
+        }
+        
+        if (!voiceModel) {
+          if (nicheData.voiceProvider === 'fish-audio') {
+            resolvedVoice = nicheData.voiceReferenceId;
+          } else {
+            resolvedVoice = nicheData.voiceName;
+          }
+        }
+
+        console.log('🎤 jobs.routes.js - Resolved voice config:', {
+          provider: resolvedProvider,
+          voice: resolvedVoice
+        });
+
+        logger.info({ 
+          nicheId, 
+          nicheName: nicheData.name, 
+          promptVersion: nicheData.activePrompt.version,
+          voiceProvider: resolvedProvider,
+          voice: resolvedVoice
+        }, 'Job created with niche configuration');
+
+      } catch (error) {
+        if (error instanceof ValidationError) throw error;
+        throw new ValidationError(`Failed to load niche: ${error.message}`);
+      }
+    } 
+    // If no niche selected, check for one-time custom prompt
+    else if (customPrompt && typeof customPrompt === 'string') {
+      const trimmedPrompt = customPrompt.trim();
+      if (trimmedPrompt.length > 0) {
+        if (trimmedPrompt.length > 2000) {
+          throw new ValidationError('Custom prompt exceeds maximum length of 2,000 characters');
+        }
+        resolvedCustomPrompt = trimmedPrompt;
+        logger.info('Job created with one-time custom prompt');
+      }
+    }
+
     // Validate TTS provider — fall back to config default if not supplied
-    const resolvedProvider = ttsProvider && typeof ttsProvider === 'string'
-      ? ttsProvider.trim()
-      : config.tts.provider;
+    if (!resolvedProvider) {
+      resolvedProvider = config.tts.provider;
+    }
 
     if (!ALLOWED_TTS_PROVIDERS.includes(resolvedProvider)) {
       throw new ValidationError(
@@ -72,21 +167,15 @@ router.post('/', (req, res, next) => {
       );
     }
 
-    // Validate voice model based on selected provider
-    const resolvedVoice = voiceModel && typeof voiceModel === 'string'
-      ? voiceModel.trim()
-      : null;
-
+    // Validate voice model based on selected provider (if provided)
     if (resolvedVoice) {
       if (resolvedProvider === 'edge-tts' && !ALLOWED_EDGE_VOICES.includes(resolvedVoice)) {
         throw new ValidationError(
           `Invalid voiceModel "${resolvedVoice}" for Edge-TTS. Allowed: ${ALLOWED_EDGE_VOICES.join(', ')}`
         );
-      } else if (resolvedProvider === 'fish-audio' && !ALLOWED_FISH_VOICES.includes(resolvedVoice)) {
-        throw new ValidationError(
-          `Invalid voiceModel "${resolvedVoice}" for Fish Audio. Allowed: ${ALLOWED_FISH_VOICES.join(', ')}`
-        );
       }
+      // Fish Audio: Accept any voice reference ID (users can add custom voices)
+      // No validation needed - Fish Audio API will return error if voice doesn't exist
     }
 
     // Validate video mode — fall back to 'documentary' if not supplied
@@ -110,14 +199,32 @@ router.post('/', (req, res, next) => {
       ? allowQuoteCards
       : false;
 
+    console.log('🚀 jobs.routes.js - Creating job with:', {
+      resolvedCustomPrompt: resolvedCustomPrompt ? `${resolvedCustomPrompt.substring(0, 50)}...` : null,
+      resolvedCustomPromptLength: resolvedCustomPrompt?.length || 0,
+      resolvedNicheId,
+      nicheName: nicheData?.name || null,
+      resolvedProvider,
+      resolvedVoice
+    });
+
     const job = jobManager.createJob(
       trimmed, 
       resolvedVoice, 
       resolvedMode, 
       resolvedProvider,
       resolvedUseWikimedia,
-      resolvedAllowQuoteCards
+      resolvedAllowQuoteCards,
+      resolvedCustomPrompt,
+      resolvedNicheId,
+      nicheData ? nicheData.name : null
     );
+    
+    console.log('✅ jobs.routes.js - Job created:', {
+      jobId: job.id,
+      customPromptInState: job.customPrompt ? `${job.customPrompt.substring(0, 50)}...` : null,
+      customPromptLengthInState: job.customPrompt?.length || 0
+    });
 
     // Start pipeline in the background — do NOT await
     // The client polls for updates
@@ -234,6 +341,103 @@ router.get('/:id/video', (req, res, next) => {
 
       fs.createReadStream(job.outputPath).pipe(res);
     }
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/jobs/:id/keywords
+ * Approve or edit keywords after Gemini generates them.
+ * 
+ * Body: { 
+ *   scenes?: [{ index: number, searchKeywords?: string, searchKeywordsFallback?: string }],
+ *   approved: boolean 
+ * }
+ * 
+ * If approved=true with no scene edits, continues pipeline with original keywords.
+ * If scenes provided, updates those specific scenes then continues pipeline.
+ * 
+ * Returns: Updated job object
+ */
+router.patch('/:id/keywords', (req, res, next) => {
+  try {
+    const job = jobManager.getJob(req.params.id);
+    
+    if (job.status !== 'KEYWORD_REVIEW') {
+      return res.status(409).json({
+        error: {
+          code: 'INVALID_STATUS',
+          message: `Job must be in KEYWORD_REVIEW status to edit keywords (current: ${job.status})`,
+        },
+      });
+    }
+
+    const { scenes, approved } = req.body;
+
+    // Validate input
+    if (typeof approved !== 'boolean') {
+      throw new ValidationError('Request body must include "approved" boolean field');
+    }
+
+    // If user provided scene edits, validate and apply them
+    if (scenes && Array.isArray(scenes) && scenes.length > 0) {
+      for (const sceneEdit of scenes) {
+        const { index, searchKeywords, searchKeywordsFallback } = sceneEdit;
+        
+        if (typeof index !== 'number' || index < 0 || index >= job.scenes.length) {
+          throw new ValidationError(`Invalid scene index: ${index}`);
+        }
+
+        // Update keywords in BOTH locations:
+        // 1. Top-level scene properties (for backward compatibility)
+        if (searchKeywords && typeof searchKeywords === 'string') {
+          job.scenes[index].searchKeywords = searchKeywords.trim();
+        }
+
+        if (searchKeywordsFallback && typeof searchKeywordsFallback === 'string') {
+          job.scenes[index].searchKeywordsFallback = searchKeywordsFallback.trim();
+        }
+
+        // 2. Visual contract (this is what the asset fetching actually uses!)
+        if (job.scenes[index].visualContract && job.scenes[index].visualContract.assetFallback) {
+          if (searchKeywords && typeof searchKeywords === 'string') {
+            job.scenes[index].visualContract.assetFallback.searchKeywords = searchKeywords.trim();
+          }
+
+          if (searchKeywordsFallback && typeof searchKeywordsFallback === 'string') {
+            job.scenes[index].visualContract.assetFallback.searchKeywordsFallback = searchKeywordsFallback.trim();
+          }
+        }
+      }
+      
+      // Save scene edits to disk BEFORE resuming pipeline
+      jobManager.updateJob(job.id, { scenes: job.scenes });
+      
+      // Log to verify edits were applied
+      logger.info({
+        jobId: job.id,
+        editedSceneCount: scenes.length,
+        sampleEdit: {
+          index: scenes[0].index,
+          primaryKeywords: job.scenes[scenes[0].index].visualContract?.assetFallback?.searchKeywords || 'N/A',
+          fallbackKeywords: job.scenes[scenes[0].index].visualContract?.assetFallback?.searchKeywordsFallback || 'N/A',
+        }
+      }, 'Keyword edits applied to visualContract and saved to disk');
+    } else {
+      logger.info({
+        jobId: job.id,
+        message: 'No edits provided - using original Gemini keywords'
+      }, 'Keywords approved without changes');
+    }
+
+    // Resume pipeline from KEYWORD_REVIEW status
+    // Pipeline will detect KEYWORD_REVIEW status and continue to GENERATING_VOICE
+    runPipeline(job.id).catch(() => {
+      // Errors handled inside runPipeline
+    });
+
+    res.json(jobManager.getJob(job.id));
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import api from '../../lib/api'
+import api, { fetchNiches } from '../../lib/api'
 
 const PLACEHOLDER = `Paste your video script here.
 
@@ -103,8 +103,15 @@ export function JobForm({ onSubmit, disabled }) {
   const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
   const [useWikimedia, setUseWikimedia] = useState(true) // Wikimedia enabled by default
   const [allowQuoteCards, setAllowQuoteCards] = useState(false) // Quote cards disabled by default
+  const [useCustomPrompt, setUseCustomPrompt] = useState(false) // Custom prompt disabled by default
+  const [customPrompt, setCustomPrompt] = useState('') // Custom AI prompt
   const [modes, setModes]           = useState([])
   const [loadingModes, setLoadingModes] = useState(true)
+  
+  // Niche management
+  const [niches, setNiches] = useState([])
+  const [selectedNicheId, setSelectedNicheId] = useState(null)
+  const [loadingNiches, setLoadingNiches] = useState(true)
 
   // Update voiceModel when provider changes
   useEffect(() => {
@@ -134,11 +141,52 @@ export function JobForm({ onSubmit, disabled }) {
     fetchModes()
   }, [])
 
+  // Fetch available niches on mount
+  useEffect(() => {
+    async function loadNiches() {
+      try {
+        const data = await fetchNiches()
+        console.log('✅ JobForm - Loaded niches:', data.length, data)
+        setNiches(data)
+        // Auto-select first niche if available
+        if (data.length > 0 && !selectedNicheId) {
+          console.log('🎯 JobForm - Auto-selecting first niche:', data[0].id, data[0].name)
+          setSelectedNicheId(data[0].id)
+        }
+      } catch (err) {
+        console.error('❌ JobForm - Failed to fetch niches:', err)
+      } finally {
+        setLoadingNiches(false)
+      }
+    }
+    loadNiches()
+  }, [])
+
   function handleSubmit(e) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
-      onSubmit({ script: trimmed, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards })
+      const jobData = { 
+        script: trimmed, 
+        voiceModel: selectedNicheId === 'custom' ? voiceModel : null, // Only send if custom
+        videoMode, 
+        ttsProvider: selectedNicheId === 'custom' ? ttsProvider : null, // Only send if custom
+        useWikimedia, 
+        allowQuoteCards,
+        customPrompt: selectedNicheId === 'custom' && useCustomPrompt ? customPrompt.trim() : null,
+        nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null
+      }
+      
+      console.log('🚀 JobForm - Submitting job with data:', {
+        selectedNicheId,
+        nicheIdParsed: jobData.nicheId,
+        hasCustomPrompt: jobData.customPrompt !== null,
+        customPromptLength: jobData.customPrompt?.length || 0,
+        voiceModel: jobData.voiceModel,
+        ttsProvider: jobData.ttsProvider
+      })
+      
+      onSubmit(jobData)
     }
   }
 
@@ -178,6 +226,137 @@ export function JobForm({ onSubmit, disabled }) {
           {charCount.toLocaleString()} / 50,000
         </div>
       </div>
+
+      {/* Niche/Channel Selector */}
+      <div className="bg-purple-50 border border-purple-100 rounded-lg px-4 py-3 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-purple-900">
+            Channel / Niche
+          </h3>
+          <span className="text-[10px] text-purple-600 font-medium">RECOMMENDED</span>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <select
+            value={selectedNicheId || ''}
+            onChange={(e) => setSelectedNicheId(e.target.value || null)}
+            disabled={disabled || loadingNiches}
+            className="
+              w-full text-sm px-3 py-2 rounded-md
+              bg-white border border-purple-200 text-purple-900
+              focus:outline-none focus:ring-2 focus:ring-purple-400
+              disabled:opacity-50 disabled:cursor-not-allowed
+              transition-colors
+            "
+          >
+            {loadingNiches ? (
+              <option>Loading niches...</option>
+            ) : (
+              <>
+                {niches.map((niche) => (
+                  <option key={niche.id} value={niche.id}>
+                    {niche.icon} {niche.name}
+                  </option>
+                ))}
+                <option value="custom">✏️ Custom (one-time prompt)</option>
+              </>
+            )}
+          </select>
+
+          {/* Show niche info if selected */}
+          {selectedNicheId && selectedNicheId !== 'custom' && (
+            (() => {
+              const niche = niches.find(n => n.id === parseInt(selectedNicheId))
+              if (!niche) return null
+              
+              const voiceInfo = niche.voiceProvider === 'fish-audio'
+                ? `Fish Audio (${niche.voiceReferenceId?.slice(0, 8)}...)`
+                : `Edge TTS (${niche.voiceName})`
+
+              return (
+                <div className="p-2 bg-purple-100 rounded-md space-y-1">
+                  <p className="text-[11px] text-purple-700">
+                    <strong>Description:</strong> {niche.description}
+                  </p>
+                  <p className="text-[11px] text-purple-700">
+                    <strong>Voice:</strong> {voiceInfo}
+                  </p>
+                  <p className="text-[11px] text-purple-700">
+                    <strong>Prompt:</strong> {niche.activePrompt?.version || 'N/A'}
+                    {niche.activePrompt && ` (${new Date(niche.activePrompt.updatedAt).toLocaleDateString()})`}
+                  </p>
+                </div>
+              )
+            })()
+          )}
+        </div>
+
+        <div className="flex items-start gap-2 p-2 bg-purple-100 rounded-md">
+          <span className="text-purple-600 text-xs">💡</span>
+          <p className="text-[10px] text-purple-700 leading-relaxed">
+            <strong>Tip:</strong> Niches define the AI prompt and voice for your channel. 
+            Manage niches in the "Niches" tab to create new channels or update prompts.
+          </p>
+        </div>
+      </div>
+
+      {/* Custom AI Prompt Section */}
+      {selectedNicheId === 'custom' && (
+        <div className="bg-blue-50 border border-blue-100 rounded-lg px-4 py-3 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="custom-prompt-toggle"
+              checked={useCustomPrompt}
+              onChange={(e) => setUseCustomPrompt(e.target.checked)}
+              disabled={disabled}
+              className="w-4 h-4 text-blue-600 border-blue-300 rounded focus:ring-blue-500 disabled:opacity-50"
+            />
+            <label
+              htmlFor="custom-prompt-toggle"
+              className="text-xs font-semibold text-blue-900 cursor-pointer select-none"
+            >
+              Use Custom AI Prompt
+            </label>
+          </div>
+          <span className="text-[10px] text-blue-600 font-medium">ADVANCED</span>
+        </div>
+
+        {useCustomPrompt && (
+          <div className="space-y-2">
+            <p className="text-[11px] text-blue-700 leading-relaxed">
+              Give custom instructions to guide how Gemini AI generates search keywords. 
+              This affects visual style, era, mood, and quality preferences.
+            </p>
+            
+            <textarea
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              disabled={disabled}
+              placeholder="Example: Generate keywords emphasizing 1980s retro aesthetics with neon colors and vintage technology. Prioritize authentic period-appropriate imagery."
+              rows={4}
+              className="
+                w-full px-3 py-2 text-xs leading-relaxed
+                bg-white border border-blue-200 rounded-md resize-none
+                placeholder:text-blue-300 text-blue-900
+                focus:outline-none focus:ring-2 focus:ring-blue-400
+                disabled:opacity-50 disabled:cursor-not-allowed
+                transition-colors
+              "
+            />
+            
+            <div className="flex items-start gap-2 p-2 bg-blue-100 rounded-md">
+              <span className="text-blue-600 text-xs">💡</span>
+              <p className="text-[10px] text-blue-700 leading-relaxed">
+                <strong>Tip:</strong> Be specific about era, style, mood, or quality. 
+                You can still edit individual keywords later in the review step.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+      )}
 
       {/* Production settings panel */}
       <div className="bg-zinc-50 border border-zinc-100 rounded-lg px-4 py-3 space-y-3">

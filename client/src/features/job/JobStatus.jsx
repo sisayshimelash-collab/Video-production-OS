@@ -1,11 +1,14 @@
+import { useState } from 'react'
 import { StatusBadge } from '../../components/StatusBadge'
 import { ProgressBar } from '../../components/ProgressBar'
 import { ResourceUsageVisualization } from './ResourceUsageVisualization'
+import { KeywordReviewModal } from './KeywordReviewModal'
 
 const STAGES = [
   { key: 'PARSING',          label: 'Parse script' },
-  { key: 'FETCHING_ASSETS',  label: 'Fetch visuals' },
+  { key: 'KEYWORD_REVIEW',   label: 'Review keywords' },
   { key: 'GENERATING_VOICE', label: 'Generate narration' },
+  { key: 'FETCHING_ASSETS',  label: 'Fetch visuals' },
   { key: 'RENDERING',        label: 'Render video' },
   { key: 'COMPLETE',         label: 'Complete' },
 ]
@@ -26,11 +29,31 @@ function getStageState(stageKey, currentStatus) {
  *
  * @param {Object} job   - Full job object from the API
  * @param {string} error - Error message (when job.status === 'FAILED')
+ * @param {Function} onJobUpdate - Callback when job is updated (for keyword approval)
  */
-export function JobStatus({ job, error }) {
+export function JobStatus({ job, error, onJobUpdate }) {
   if (!job) return null
 
+  const [showKeywordModal, setShowKeywordModal] = useState(false)
+  const [keywordError, setKeywordError] = useState(null)
+
   const isActive = !['COMPLETE', 'FAILED', 'CANCELLED'].includes(job.status)
+
+  // Show keyword review modal when job reaches KEYWORD_REVIEW status
+  const isKeywordReview = job.status === 'KEYWORD_REVIEW'
+
+  const handleKeywordApprove = () => {
+    setShowKeywordModal(false)
+    setKeywordError(null)
+    // Trigger job refresh in parent component
+    if (onJobUpdate) {
+      onJobUpdate()
+    }
+  }
+
+  const handleKeywordError = (errorMsg) => {
+    setKeywordError(errorMsg)
+  }
 
   return (
     <div className="space-y-4">
@@ -89,8 +112,38 @@ export function JobStatus({ job, error }) {
         })}
       </div>
 
+      {/* Keyword Review Alert */}
+      {isKeywordReview && (
+        <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
+          <div className="flex items-start gap-3">
+            <svg className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div className="flex-1">
+              <p className="text-sm font-medium text-blue-900 mb-1">
+                Keywords Ready for Review
+              </p>
+              <p className="text-xs text-blue-700 mb-3">
+                Gemini has generated search keywords for {job.scenes.length} scene{job.scenes.length !== 1 ? 's' : ''}. Review and edit them before asset fetching begins.
+              </p>
+              <button
+                onClick={() => setShowKeywordModal(true)}
+                className="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
+              >
+                Review Keywords
+              </button>
+            </div>
+          </div>
+          {keywordError && (
+            <div className="p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">
+              {keywordError}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Progress bar (only during active processing) */}
-      {isActive && (
+      {isActive && !isKeywordReview && (
         <div className="space-y-1.5">
           <ProgressBar percent={job.progress?.percent || 0} />
           {job.progress?.message && (
@@ -182,6 +235,15 @@ export function JobStatus({ job, error }) {
       {/* Resource Usage Visualization (Task 3) */}
       {job.status === 'COMPLETE' && job.resourceUsageSummary && (
         <ResourceUsageVisualization job={job} />
+      )}
+
+      {/* Keyword Review Modal */}
+      {showKeywordModal && isKeywordReview && (
+        <KeywordReviewModal
+          job={job}
+          onApprove={handleKeywordApprove}
+          onError={handleKeywordError}
+        />
       )}
 
     </div>
