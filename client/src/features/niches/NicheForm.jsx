@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { createNiche, updateNiche, fetchVoices } from '../../lib/api'
+import { createNiche, updateNiche, fetchVoices, fetchMusic } from '../../lib/api'
 
 const TTS_PROVIDERS = [
   { value: 'edge-tts', label: 'Edge-TTS (Microsoft)' },
@@ -34,6 +34,13 @@ export function NicheForm({ niche, onSave, onCancel }) {
   const [voiceProvider, setVoiceProvider] = useState(niche?.voiceProvider || 'edge-tts')
   const [voiceName, setVoiceName] = useState(niche?.voiceName || EDGE_VOICES[0])
   const [voiceReferenceId, setVoiceReferenceId] = useState(niche?.voiceReferenceId || FISH_VOICES[0].id)
+  
+  // Music configuration
+  const [defaultMusicId, setDefaultMusicId] = useState(niche?.defaultMusicId || null)
+  const [musicVolume, setMusicVolume] = useState(niche?.musicVolume || 0.20)
+  const [musicFadeInSeconds, setMusicFadeInSeconds] = useState(niche?.musicFadeInSeconds || 2.0)
+  const [musicFadeOutSeconds, setMusicFadeOutSeconds] = useState(niche?.musicFadeOutSeconds || 3.0)
+  
   const [initialPrompt, setInitialPrompt] = useState('')
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -42,9 +49,14 @@ export function NicheForm({ niche, onSave, onCancel }) {
   // Custom voices from database
   const [customVoices, setCustomVoices] = useState([])
   const [loadingVoices, setLoadingVoices] = useState(false)
+  
+  // Music library
+  const [musicTracks, setMusicTracks] = useState([])
+  const [loadingMusic, setLoadingMusic] = useState(false)
 
   useEffect(() => {
     loadCustomVoices()
+    loadMusicLibrary()
   }, [])
 
   async function loadCustomVoices() {
@@ -58,10 +70,22 @@ export function NicheForm({ niche, onSave, onCancel }) {
       setLoadingVoices(false)
     }
   }
+  
+  async function loadMusicLibrary() {
+    try {
+      setLoadingMusic(true)
+      const data = await fetchMusic()
+      setMusicTracks(data || [])
+    } catch (err) {
+      console.error('Failed to load music library:', err)
+    } finally {
+      setLoadingMusic(false)
+    }
+  }
 
   const canSubmit = name.trim().length > 0 && 
     (!isEdit || true) && // Edit doesn't require prompt
-    (isEdit || initialPrompt.trim().length > 0) // Create requires initial prompt
+    (isEdit || (initialPrompt.trim().length > 0 && initialPrompt.length <= 6000)) // Create requires initial prompt within limit
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -77,7 +101,11 @@ export function NicheForm({ niche, onSave, onCancel }) {
         icon,
         voiceProvider,
         voiceName: voiceProvider === 'edge-tts' ? voiceName : null,
-        voiceReferenceId: voiceProvider === 'fish-audio' ? voiceReferenceId : null
+        voiceReferenceId: voiceProvider === 'fish-audio' ? voiceReferenceId : null,
+        defaultMusicId: defaultMusicId || null,
+        musicVolume: parseFloat(musicVolume),
+        musicFadeInSeconds: parseFloat(musicFadeInSeconds),
+        musicFadeOutSeconds: parseFloat(musicFadeOutSeconds)
       }
 
       if (isEdit) {
@@ -247,23 +275,136 @@ export function NicheForm({ niche, onSave, onCancel }) {
             )}
           </div>
 
+          {/* Music Configuration */}
+          <div className="border-t border-zinc-200 pt-4">
+            <h3 className="text-sm font-semibold text-zinc-700 mb-3">Background Music (Optional)</h3>
+            
+            {/* Music Selector */}
+            <div className="mb-3">
+              <label className="block text-sm font-medium text-zinc-700 mb-1">
+                Default Music Track
+              </label>
+              <select
+                value={defaultMusicId || ''}
+                onChange={(e) => setDefaultMusicId(e.target.value ? parseInt(e.target.value) : null)}
+                className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">No background music</option>
+                {musicTracks.map(track => (
+                  <option key={track.id} value={track.id}>
+                    {track.name} ({track.mood} • {Math.floor(track.durationSeconds / 60)}:{Math.floor(track.durationSeconds % 60).toString().padStart(2, '0')})
+                  </option>
+                ))}
+              </select>
+              {loadingMusic && (
+                <p className="mt-1 text-xs text-zinc-500">Loading music library...</p>
+              )}
+              {!loadingMusic && musicTracks.length === 0 && (
+                <p className="mt-1 text-xs text-blue-600">
+                  💡 Upload music in Settings → Music Library
+                </p>
+              )}
+            </div>
+
+            {/* Music Controls (only if music selected) */}
+            {defaultMusicId && (
+              <div className="space-y-3 bg-purple-50 p-3 rounded-lg">
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Music Volume: {(musicVolume * 100).toFixed(0)}%
+                  </label>
+                  <input
+                    type="range"
+                    min="0"
+                    max="0.5"
+                    step="0.05"
+                    value={musicVolume}
+                    onChange={(e) => setMusicVolume(parseFloat(e.target.value))}
+                    className="w-full"
+                  />
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Recommended: 15-25% to not overpower narration
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-700 mb-1">
+                      Fade In (seconds)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="10"
+                      step="0.5"
+                      value={musicFadeInSeconds}
+                      onChange={(e) => setMusicFadeInSeconds(parseFloat(e.target.value))}
+                      className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-700 mb-1">
+                      Fade Out (seconds)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="10"
+                      step="0.5"
+                      value={musicFadeOutSeconds}
+                      onChange={(e) => setMusicFadeOutSeconds(parseFloat(e.target.value))}
+                      className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Initial Prompt (Create only) */}
           {!isEdit && (
             <div className="border-t border-zinc-200 pt-4">
               <h3 className="text-sm font-semibold text-zinc-700 mb-3">Initial Prompt (v1.0)</h3>
               
               <div>
-                <label className="block text-sm font-medium text-zinc-700 mb-1">
-                  Gemini Prompt *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-medium text-zinc-700">
+                    Gemini Prompt *
+                  </label>
+                  <span className={`text-xs font-medium ${
+                    initialPrompt.length > 6000 
+                      ? 'text-red-600' 
+                      : initialPrompt.length > 5500 
+                      ? 'text-orange-600' 
+                      : 'text-zinc-500'
+                  }`}>
+                    {initialPrompt.length} / 6000 characters
+                  </span>
+                </div>
                 <textarea
                   value={initialPrompt}
                   onChange={(e) => setInitialPrompt(e.target.value)}
                   placeholder="You are generating stock visual search keywords for..."
                   rows={8}
-                  className="w-full px-3 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                  maxLength={6000}
+                  className={`w-full px-3 py-2 text-sm font-mono border rounded-lg focus:outline-none focus:ring-2 resize-none ${
+                    initialPrompt.length > 6000
+                      ? 'border-red-300 focus:ring-red-500'
+                      : 'border-zinc-300 focus:ring-blue-500'
+                  }`}
                   required
                 />
+                {initialPrompt.length > 6000 && (
+                  <p className="mt-1 text-xs text-red-600">
+                    ⚠️ Prompt exceeds maximum length (6000 characters)
+                  </p>
+                )}
+                {initialPrompt.length > 5500 && initialPrompt.length <= 6000 && (
+                  <p className="mt-1 text-xs text-orange-600">
+                    ⚠️ Approaching maximum length
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-zinc-500">
                   This prompt will be used by Gemini to generate visual search keywords
                 </p>

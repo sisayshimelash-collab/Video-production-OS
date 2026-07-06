@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { deleteAllVideos } from '../../lib/api'
 import { VoiceManagement } from '../voices/VoiceManagement'
+import MusicLibrary from '../music/MusicLibrary'
 
 /**
  * Settings - System settings and maintenance
@@ -10,6 +11,7 @@ export function Settings() {
   const [clearResult, setClearResult] = useState(null)
   const [error, setError] = useState(null)
   const [showConfirm, setShowConfirm] = useState(false)
+  const [activeTab, setActiveTab] = useState('voices') // voices, music, storage, system
 
   async function handleClearAll() {
     if (!showConfirm) {
@@ -39,7 +41,7 @@ export function Settings() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-6">
       {/* Page Header */}
       <div>
         <h1 className="text-2xl font-bold text-zinc-800 mb-2">
@@ -50,13 +52,61 @@ export function Settings() {
         </p>
       </div>
 
-      {/* Voice Management Section */}
-      <div className="bg-white border border-zinc-200 rounded-lg p-6">
-        <VoiceManagement />
-      </div>
+      {/* Tabs */}
+      <div className="bg-white border border-zinc-200 rounded-lg">
+        <div className="flex border-b border-zinc-200">
+          <button
+            onClick={() => setActiveTab('voices')}
+            className={`px-6 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'voices'
+                ? 'text-purple-600 border-b-2 border-purple-600'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            🎤 Voices
+          </button>
+          <button
+            onClick={() => setActiveTab('music')}
+            className={`px-6 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'music'
+                ? 'text-purple-600 border-b-2 border-purple-600'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            🎵 Music Library
+          </button>
+          <button
+            onClick={() => setActiveTab('storage')}
+            className={`px-6 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'storage'
+                ? 'text-purple-600 border-b-2 border-purple-600'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            💾 Storage
+          </button>
+          <button
+            onClick={() => setActiveTab('system')}
+            className={`px-6 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'system'
+                ? 'text-purple-600 border-b-2 border-purple-600'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            ⚙️ System
+          </button>
+        </div>
 
-      {/* Storage Management Section */}
-      <div className="bg-white border border-zinc-200 rounded-lg p-6 space-y-6">
+        <div className="p-6">
+          {/* Voice Management Tab */}
+          {activeTab === 'voices' && <VoiceManagement />}
+
+          {/* Music Library Tab */}
+          {activeTab === 'music' && <MusicLibrary />}
+
+          {/* Storage Management Tab */}
+          {activeTab === 'storage' && (
+            <div className="space-y-6">{/* Storage Management Section */}
         <div>
           <h2 className="text-lg font-semibold text-zinc-800 mb-1">
             Storage Management
@@ -167,26 +217,36 @@ export function Settings() {
             </p>
           </div>
         </div>
-      </div>
+          </div>
+          )}
 
-      {/* Future Settings Sections */}
-      <div className="bg-white border border-zinc-200 rounded-lg p-6">
-        <h2 className="text-lg font-semibold text-zinc-800 mb-1">
-          System Information
-        </h2>
-        <div className="mt-4 space-y-2 text-sm text-zinc-600">
-          <div className="flex justify-between">
-            <span>Backend Server:</span>
-            <span className="font-mono text-zinc-800">http://localhost:3001</span>
-          </div>
-          <div className="flex justify-between">
-            <span>Frontend:</span>
-            <span className="font-mono text-zinc-800">http://localhost:5174</span>
-          </div>
-          <div className="flex justify-between">
-            <span>Node.js Version:</span>
-            <span className="font-mono text-zinc-800">{typeof process !== 'undefined' ? process.version : 'N/A'}</span>
-          </div>
+          {/* System Information Tab */}
+          {activeTab === 'system' && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-lg font-semibold text-zinc-800 mb-1">
+                  System Information
+                </h2>
+                <p className="text-sm text-zinc-600">
+                  Technical details about your installation
+                </p>
+              </div>
+              <div className="space-y-2 text-sm text-zinc-600">
+                <div className="flex justify-between">
+                  <span>Backend Server:</span>
+                  <span className="font-mono text-zinc-800">http://localhost:3001</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Frontend:</span>
+                  <span className="font-mono text-zinc-800">http://localhost:5174</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Node.js Version:</span>
+                  <span className="font-mono text-zinc-800">{typeof process !== 'undefined' ? process.version : 'N/A'}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

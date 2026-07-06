@@ -39,6 +39,11 @@ export function PromptEditor({ niche, onClose, onSaved }) {
       return
     }
 
+    if (newPromptText.length > 6000) {
+      setError('Prompt text exceeds maximum length (6000 characters)')
+      return
+    }
+
     try {
       setSaving(true)
       setError(null)
@@ -181,17 +186,43 @@ export function PromptEditor({ niche, onClose, onSaved }) {
 
                   {/* Prompt text */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Prompt Instructions * ({newPromptText.length} chars)
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-zinc-700">
+                        Prompt Instructions *
+                      </label>
+                      <span className={`text-xs font-medium ${
+                        newPromptText.length > 6000 
+                          ? 'text-red-600' 
+                          : newPromptText.length > 5500 
+                          ? 'text-orange-600' 
+                          : 'text-zinc-500'
+                      }`}>
+                        {newPromptText.length} / 6000 characters
+                      </span>
+                    </div>
                     <textarea
                       value={newPromptText}
                       onChange={(e) => setNewPromptText(e.target.value)}
                       placeholder="Enter custom AI prompt for keyword generation..."
                       required
                       rows={12}
-                      className="w-full px-3 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-400 resize-y"
+                      maxLength={6000}
+                      className={`w-full px-3 py-2 text-sm font-mono border rounded-lg focus:outline-none focus:ring-2 resize-y ${
+                        newPromptText.length > 6000
+                          ? 'border-red-300 focus:ring-red-500'
+                          : 'border-zinc-300 focus:ring-purple-400'
+                      }`}
                     />
+                    {newPromptText.length > 6000 && (
+                      <p className="mt-1 text-xs text-red-600">
+                        ⚠️ Prompt exceeds maximum length (6000 characters)
+                      </p>
+                    )}
+                    {newPromptText.length > 5500 && newPromptText.length <= 6000 && (
+                      <p className="mt-1 text-xs text-orange-600">
+                        ⚠️ Approaching maximum length
+                      </p>
+                    )}
                     <p className="text-xs text-zinc-500 mt-1">
                       This prompt will be used by Gemini AI to generate keywords for this niche
                     </p>

@@ -79,7 +79,7 @@ router.get('/:id', async (req, res, next) => {
  */
 router.post('/', async (req, res, next) => {
   try {
-    const { nicheId, pillarId, title, description, script } = req.body;
+    const { nicheId, pillarId, title, description, script, customMusicId } = req.body;
     
     // Validation
     if (!nicheId) {
@@ -101,7 +101,8 @@ router.post('/', async (req, res, next) => {
       pillarId: pillarId || null,
       title: title.trim(),
       description: description?.trim() || null,
-      script: script?.trim() || null
+      script: script?.trim() || null,
+      customMusicId: customMusicId || null
     });
     
     logger.info({ contentId: item.id, nicheId, pillarId, title: item.title }, 'Content item created');
@@ -129,7 +130,7 @@ router.post('/', async (req, res, next) => {
 router.put('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { title, description, script, pillarId } = req.body;
+    const { title, description, script, pillarId, customMusicId } = req.body;
     
     const existing = await contentModel.getContentById(id);
     if (!existing) {
@@ -145,7 +146,8 @@ router.put('/:id', async (req, res, next) => {
       title: title.trim(),
       description: description?.trim() || null,
       script: script?.trim() || null,
-      pillarId: pillarId || null
+      pillarId: pillarId || null,
+      customMusicId: customMusicId || null
     });
     
     logger.info({ contentId: id, title: item.title }, 'Content item updated');

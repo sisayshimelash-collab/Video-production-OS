@@ -1027,6 +1027,173 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
 // ─── Final video assembly (Audio-First) ──────────────────────────────────────
 
 /**
+ * Assembles final video with background music.
+ * Extends assembleFinalVideo to add music mixing layer.
+ * 
+ * AUDIO MIXING APPROACH:
+ * 1. Concat all silent video clips (copy codec - fast)
+ * 2. Concat all audio files (narration)
+ * 3. Add background music as 3rd input with looping
+ * 4. Mix narration (100%) + music (15-25%) with fading
+ * 5. Output with mixed audio
+ *
+ * @param {string[]} silentClipPaths - Silent video clips
+ * @param {string[]} audioPaths - Narration audio files
+ * @param {Object} musicConfig - { path, volume, fadeIn, fadeOut } or null
+ * @param {string} outputPath - Final video output
+ * @param {Object} log
+ */
+async function assembleFinalVideoWithMusic(
+  silentClipPaths,
+  audioPaths,
+  musicConfig,
+  outputPath,
+  log,
+  preset = 'medium',
+  crf = 23
+) {
+  // If no music, use standard assembly
+  if (!musicConfig || !musicConfig.path || !fs.existsSync(musicConfig.path)) {
+    log.warn({ musicConfig }, 'No background music or file not found - using standard assembly');
+    return await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, preset, crf);
+  }
+
+  log.info(
+    {
+      musicPath: musicConfig.path,
+      musicExists: fs.existsSync(musicConfig.path),
+      volume: musicConfig.volume,
+      fadeIn: musicConfig.fadeIn,
+      fadeOut: musicConfig.fadeOut,
+      audioCount: audioPaths.length,
+      videoCount: silentClipPaths.length,
+    },
+    'Assembling video with background music'
+  );
+
+  // Verify all audio files exist
+  const missingAudio = audioPaths.filter(p => !fs.existsSync(p));
+  if (missingAudio.length > 0) {
+    log.error({ missingAudio }, 'Some audio files are missing!');
+    throw new Error(`Missing audio files: ${missingAudio.join(', ')}`);
+  }
+
+  // Verify all video clips exist
+  const missingVideo = silentClipPaths.filter(p => !fs.existsSync(p));
+  if (missingVideo.length > 0) {
+    log.error({ missingVideo }, 'Some video clips are missing!');
+    throw new Error(`Missing video clips: ${missingVideo.join(', ')}`);
+  }
+
+  // Special case: single scene with music
+  if (silentClipPaths.length === 1) {
+    log.info('Single scene — muxing video + audio + music directly');
+
+    // Get narration duration for fade-out timing
+    const narrationDuration = await getAudioDuration(audioPaths[0], log);
+    const fadeOutStart = Math.max(0, narrationDuration - musicConfig.fadeOut);
+
+    await runFFmpeg(
+      [
+        '-y',
+        '-i', silentClipPaths[0], // Video
+        '-stream_loop', '-1', // Loop music infinitely
+        '-i', musicConfig.path, // Background music
+        '-i', audioPaths[0], // Narration
+        '-filter_complex',
+        `[2:a]volume=1.0[narration];` +
+          `[1:a]volume=${musicConfig.volume},` +
+          `afade=t=in:st=0:d=${musicConfig.fadeIn},` +
+          `afade=t=out:st=${fadeOutStart}:d=${musicConfig.fadeOut}[music];` +
+          `[narration][music]amix=inputs=2:duration=first:dropout_transition=2[audio_out]`,
+        '-map', '0:v', // Video from input 0
+        '-map', '[audio_out]', // Mixed audio
+        '-c:v', 'copy', // Copy video (already encoded)
+        '-c:a', 'aac', // Encode mixed audio to AAC
+        '-b:a', '192k',
+        '-shortest',
+        outputPath,
+      ],
+      log
+    );
+
+    log.info({ outputPath }, 'Single scene video with music assembled');
+    return;
+  }
+
+  // Multi-scene assembly with music
+  const tempDir = path.dirname(outputPath);
+  const videoListPath = path.join(tempDir, '_video_concat.txt');
+  const audioListPath = path.join(tempDir, '_audio_concat.txt');
+  const concatVideoPath = path.join(tempDir, '_concat_video.mp4');
+  const concatAudioPath = path.join(tempDir, '_concat_audio.mp3');
+
+  try {
+    // Step 1: Create concat list files
+    const videoList = silentClipPaths.map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n');
+    fs.writeFileSync(videoListPath, videoList, 'utf8');
+
+    const audioList = audioPaths.map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n');
+    fs.writeFileSync(audioListPath, audioList, 'utf8');
+
+    log.info({ clipCount: silentClipPaths.length }, 'Concatenating silent video clips');
+
+    // Step 2: Concat silent videos
+    await runFFmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', videoListPath, '-c', 'copy', concatVideoPath], log);
+
+    log.info({ audioCount: audioPaths.length }, 'Concatenating audio files');
+
+    // Step 3: Concat audio files
+    await runFFmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', audioListPath, '-c', 'copy', concatAudioPath], log);
+
+    // Step 4: Get total duration for music fade-out
+    const totalDuration = await getAudioDuration(concatAudioPath, log);
+    const fadeOutStart = Math.max(0, totalDuration - musicConfig.fadeOut);
+
+    log.info({ totalDuration, fadeOutStart }, 'Mixing video + narration + background music');
+
+    // Step 5: Mux video + audio + music with mixing
+    await runFFmpeg(
+      [
+        '-y',
+        '-i', concatVideoPath, // Video
+        '-stream_loop', '-1', // Loop music infinitely
+        '-i', musicConfig.path, // Background music
+        '-i', concatAudioPath, // Narration
+        '-filter_complex',
+        `[2:a]volume=1.0[narration];` +
+          `[1:a]volume=${musicConfig.volume},` +
+          `afade=t=in:st=0:d=${musicConfig.fadeIn},` +
+          `afade=t=out:st=${fadeOutStart}:d=${musicConfig.fadeOut}[music];` +
+          `[narration][music]amix=inputs=2:duration=first:dropout_transition=2[audio_out]`,
+        '-map', '0:v', // Video from input 0
+        '-map', '[audio_out]', // Mixed audio
+        '-c:v', 'copy', // Copy video (already encoded)
+        '-c:a', 'aac', // Encode mixed audio to AAC
+        '-b:a', '192k',
+        '-shortest',
+        outputPath,
+      ],
+      log
+    );
+
+    log.info({ outputPath }, 'Final video with background music assembled');
+  } finally {
+    // Cleanup temp files
+    const tempFiles = [videoListPath, audioListPath, concatVideoPath, concatAudioPath];
+    for (const file of tempFiles) {
+      try {
+        if (fs.existsSync(file)) {
+          fs.unlinkSync(file);
+        }
+      } catch (e) {
+        log.warn({ file, err: e.message }, 'Cleanup of temp file failed (non-fatal)');
+      }
+    }
+  }
+}
+
+/**
  * Assembles final video from silent clips + audio files.
  * Uses concat demuxer for fast copy-codec concatenation.
  *
@@ -1136,7 +1303,7 @@ async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, 
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
-async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null) {
+async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, musicConfig = null) {
   // Use mode config resolution if available, fallback to defaults
   const OUTPUT_WIDTH_DYNAMIC = modeConfig?.resolution?.width ?? 1920;
   const OUTPUT_HEIGHT_DYNAMIC = modeConfig?.resolution?.height ?? 1080;
@@ -1224,9 +1391,24 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null) {
 
   const outputPath = path.join(exportsDir, "video.mp4");
   
-  // Phase 3: Assemble final video (concat silent clips + audio, then mux)
-  log.info({ sceneCount: scenes.length }, "Assembling final video with audio");
-  await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, RENDERING_PRESET, RENDERING_CRF);
+  // Phase 3: Assemble final video with background music
+  log.info({ sceneCount: scenes.length, hasMusic: !!musicConfig }, "Assembling final video");
+  
+  if (musicConfig && musicConfig.path) {
+    // Assemble with background music
+    await assembleFinalVideoWithMusic(
+      silentClipPaths,
+      audioPaths,
+      musicConfig,
+      outputPath,
+      log,
+      RENDERING_PRESET,
+      RENDERING_CRF
+    );
+  } else {
+    // Standard assembly without music
+    await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, RENDERING_PRESET, RENDERING_CRF);
+  }
 
   if (onProgress) {
     onProgress({

@@ -170,13 +170,13 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConf
 }
 
 /**
- * Generates audio for all scenes (tone classification disabled).
+ * Generates audio for all scenes with multi-voice support.
  *
- * @param {Scene[]}     scenes       - Array of scene objects
+ * @param {Scene[]}     scenes       - Array of scene objects (may have assignedVoice)
  * @param {string}      jobId        - Job ID
  * @param {Object}      log          - Child logger
  * @param {Function}    onProgress   - Called after each scene completes
- * @param {string|null} voiceModel   - Voice override
+ * @param {string|null} voiceModel   - Default voice override (used if scene has no assignedVoice)
  * @param {Object}      modeConfig   - Video mode configuration
  * @param {string}      ttsProvider  - TTS provider to use
  * @returns {Promise<Scene[]>}
@@ -200,13 +200,33 @@ async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
 
-    log.info(
-      { sceneIndex: scene.index, total: scenes.length },
-      `Generating audio for scene ${i + 1}/${scenes.length}`
-    );
+    // Determine which voice to use for this scene
+    let sceneVoiceModel = voiceModel;  // Default to job-level voice
+    let sceneProvider = providerName;   // Default to job-level provider
+    
+    // If scene has an assigned voice (multi-voice setup), use that instead
+    if (scene.assignedVoice) {
+      sceneProvider = scene.assignedVoice.provider;
+      sceneVoiceModel = scene.assignedVoice.identifier;
+      
+      log.info(
+        { 
+          sceneIndex: scene.index,
+          role: scene.detectedRole,
+          voice: scene.assignedVoice.displayName,
+          provider: sceneProvider
+        },
+        `Using assigned voice for scene ${i + 1}/${scenes.length}`
+      );
+    } else {
+      log.info(
+        { sceneIndex: scene.index, total: scenes.length },
+        `Generating audio for scene ${i + 1}/${scenes.length} with default voice`
+      );
+    }
 
-    // Pass provider to generateSceneAudio
-    const result = await generateSceneAudio(scene, jobId, log, voiceModel, modeConfig, providerName);
+    // Pass scene-specific provider and voice to generateSceneAudio
+    const result = await generateSceneAudio(scene, jobId, log, sceneVoiceModel, modeConfig, sceneProvider);
 
     updatedScenes.push({
       ...scene,

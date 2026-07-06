@@ -2,6 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
 const requestLogger = require('./api/middleware/requestLogger');
 const errorHandler = require('./api/middleware/errorHandler');
 const jobsRoutes = require('./api/routes/jobs.routes');
@@ -11,6 +12,9 @@ const nichesRoutes = require('./api/routes/niches.routes');
 const voicesRoutes = require('./api/routes/voices.routes');
 const pillarsRoutes = require('./api/routes/pillars.routes');
 const contentRoutes = require('./api/routes/content.routes');
+const musicRoutes = require('./api/routes/music.routes');
+const voicePoolRoutes = require('./api/routes/voice-pool.routes');
+const musicPoolRoutes = require('./api/routes/music-pool.routes');
 
 const app = express();
 
@@ -18,12 +22,25 @@ const app = express();
 
 // CORS: Allow requests from the Vite dev server
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:3000'],
-  methods: ['GET', 'POST', 'DELETE'],
+  origin: ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:5174'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
 }));
 
 // Parse JSON request bodies
 app.use(express.json({ limit: '1mb' }));
+
+// Debug middleware to log all POST requests to /api/niches
+app.use('/api/niches', (req, res, next) => {
+  if (req.method === 'POST') {
+    console.log('📍 POST /api/niches received');
+    console.log('  Body:', JSON.stringify(req.body, null, 2));
+    console.log('  Content-Type:', req.get('Content-Type'));
+  }
+  next();
+});
+
+// Serve static files from storage directory (for music preview, exports, etc.)
+app.use('/api/storage', express.static(path.join(__dirname, '../storage')));
 
 // Log every request
 app.use(requestLogger);
@@ -41,6 +58,9 @@ app.use('/api/niches', nichesRoutes);
 app.use('/api/voices', voicesRoutes);
 app.use('/api/pillars', pillarsRoutes);
 app.use('/api/content', contentRoutes);
+app.use('/api/music', musicRoutes);
+app.use('/api/voice-pool', voicePoolRoutes);
+app.use('/api/music-pool', musicPoolRoutes);
 
 // 404 handler — must be after all routes
 app.use((req, res) => {

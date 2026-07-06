@@ -15,6 +15,9 @@ const {
 } = require("../services/resource/resource.service");
 const { generateAllSceneAudio } = require("../services/tts/tts.service");
 const { renderVideo } = require("../services/video/video.service");
+const { selectMusicForJob } = require("../services/music/music-selector.service");
+const { assignVoicesToScenes } = require("../services/voice/voice-assignment.service");
+const voicePoolModel = require("../models/voice-pool.model");
 
 /**
  * Pipeline Orchestrator — AUDIO-FIRST ARCHITECTURE
@@ -265,8 +268,36 @@ async function runPipeline(jobId) {
   try {
     const job = jobManager.getJob(jobId);
 
+    // Check if niche has multi-voice setup
+    const hasMultiVoice = await voicePoolModel.hasMultiVoiceSetup(job.nicheId);
+    
+    let scenesForAudio = job.scenes;
+    
+    if (hasMultiVoice) {
+      log.info({ nicheId: job.nicheId }, 'Multi-voice setup detected - assigning voices to scenes');
+      
+      // Assign voices based on role detection
+      scenesForAudio = await assignVoicesToScenes(job.scenes, job.nicheId, { log });
+      
+      // Update job with voice assignments
+      jobManager.updateJob(jobId, { scenes: scenesForAudio });
+      
+      // Log assignment summary
+      const roleCount = scenesForAudio.filter(s => s.detectedRole).length;
+      log.info(
+        { 
+          totalScenes: scenesForAudio.length,
+          scenesWithRoles: roleCount,
+          scenesWithoutRoles: scenesForAudio.length - roleCount
+        },
+        'Voice assignment complete'
+      );
+    } else {
+      log.info({ nicheId: job.nicheId }, 'Single-voice or legacy setup - using niche default voice');
+    }
+
     scenesWithAudio = await generateAllSceneAudio(
-      job.scenes,
+      scenesForAudio,
       jobId,
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
@@ -307,7 +338,7 @@ async function runPipeline(jobId) {
       progress: {
         stage: "rendering",
         percent: 0,
-        message: "Rendering video...",
+        message: "Selecting background music...",
       },
     });
   } catch (err) {
@@ -316,14 +347,95 @@ async function runPipeline(jobId) {
     return;
   }
 
+  // --- Stage 3.5: SELECT BACKGROUND MUSIC ---
+  let musicSelection = null;
+  try {
+    const job = jobManager.getJob(jobId);
+    
+    // Select music based on content, niche, narrative, or mode
+    musicSelection = await selectMusicForJob(
+      {
+        contentId: job.contentId || null,
+        nicheId: job.nicheId || null,
+        narrativeContext: job.narrativeContext || null,
+        videoMode: job.videoMode || 'documentary',
+      },
+      log
+    );
+
+    if (musicSelection) {
+      log.info(
+        {
+          musicId: musicSelection.music.id,
+          musicName: musicSelection.music.name,
+          source: musicSelection.source,
+          volume: musicSelection.config.volume,
+        },
+        'Background music selected'
+      );
+
+      // Prepare music config for video renderer
+      // Remove leading slash from filePath if present (for cross-platform compatibility)
+      const relativeFilePath = musicSelection.music.filePath.replace(/^\//, '');
+      const musicPath = require('path').join(
+        __dirname,
+        '../../..',  // Go to project root
+        'server',    // Then into server directory
+        relativeFilePath
+      );
+
+      log.info({
+        dbFilePath: musicSelection.music.filePath,
+        relativeFilePath,
+        resolvedPath: musicPath,
+        fileExists: require('fs').existsSync(musicPath)
+      }, 'Music path resolution');
+
+      // Store music selection in job state
+      jobManager.updateJob(jobId, {
+        musicSelection: {
+          id: musicSelection.music.id,
+          name: musicSelection.music.name,
+          source: musicSelection.source,
+          path: musicPath,
+          config: musicSelection.config,
+        },
+      });
+    } else {
+      log.info('No background music selected - video will render without music');
+    }
+
+    jobManager.updateProgress(jobId, {
+      stage: "rendering",
+      percent: 5,
+      message: "Rendering video...",
+    });
+  } catch (err) {
+    log.warn({ err }, 'Music selection failed - continuing without music');
+    musicSelection = null;
+  }
+
   // --- Stage 4: RENDERING ---
   try {
+    const job = jobManager.getJob(jobId);
+    
+    // Prepare music config for renderer (null if no music)
+    const musicConfig = job.musicSelection
+      ? {
+          path: job.musicSelection.path,
+          volume: job.musicSelection.config.volume,
+          fadeIn: job.musicSelection.config.fadeIn,
+          fadeOut: job.musicSelection.config.fadeOut,
+        }
+      : null;
+
     const outputPath = await renderVideo(
       scenesWithAssets,
       jobId,
       log,
       (progress) => jobManager.updateProgress(jobId, progress),
       modeConfig, // Pass mode config for rendering settings
+      musicConfig, // Pass music configuration
     );
 
     // Extract and store attribution metadata for legal compliance (REQ-7.1, REQ-7.2, REQ-7.3, REQ-7.4)

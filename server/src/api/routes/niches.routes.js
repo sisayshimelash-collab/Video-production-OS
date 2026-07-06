@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const nicheModel = require('../../models/niche.model');
 const promptModel = require('../../models/prompt.model');
+const logger = require('../../lib/logger');
 
 // ─── GET /api/niches - List all niches ───────────────────────────────────────
 
@@ -36,29 +37,56 @@ router.get('/:id', async (req, res, next) => {
 
 router.post('/', async (req, res, next) => {
   try {
-    const { name, description, icon, voiceProvider, voiceName, voiceReferenceId, initialPrompt, notes } = req.body;
+    const { 
+      name, 
+      description, 
+      icon, 
+      voiceProvider, 
+      voiceName, 
+      voiceReferenceId, 
+      defaultMusicId,
+      musicVolume,
+      musicFadeInSeconds,
+      musicFadeOutSeconds,
+      initialPrompt, 
+      notes 
+    } = req.body;
+
+    console.log('🔍 POST /api/niches validation:');
+    console.log('  name:', name);
+    console.log('  initialPrompt length:', initialPrompt?.length);
+    console.log('  voiceProvider:', voiceProvider);
+    console.log('  voiceName:', voiceName);
+    console.log('  voiceReferenceId:', voiceReferenceId);
 
     // Validation
     if (!name || !name.trim()) {
+      console.log('❌ Validation failed: name required');
       return res.status(400).json({ error: 'Niche name is required' });
     }
 
     if (!initialPrompt || !initialPrompt.trim()) {
+      console.log('❌ Validation failed: initialPrompt required');
       return res.status(400).json({ error: 'Initial prompt is required' });
     }
 
-    if (initialPrompt.length > 5000) {
-      return res.status(400).json({ error: 'Prompt text too long (max 5000 characters)' });
+    if (initialPrompt.length > 6000) {
+      console.log('❌ Validation failed: prompt too long:', initialPrompt.length);
+      return res.status(400).json({ error: 'Prompt text too long (max 6000 characters)' });
     }
 
     // Voice validation
     if (voiceProvider === 'edge-tts' && !voiceName) {
+      console.log('❌ Validation failed: edge-tts requires voiceName');
       return res.status(400).json({ error: 'Voice name required for Edge TTS' });
     }
 
     if (voiceProvider === 'fish-audio' && !voiceReferenceId) {
+      console.log('❌ Validation failed: fish-audio requires voiceReferenceId');
       return res.status(400).json({ error: 'Voice reference ID required for Fish Audio' });
     }
+
+    console.log('✅ All validations passed, creating niche...');
 
     const niche = await nicheModel.createNiche({
       name: name.trim(),
@@ -67,12 +95,18 @@ router.post('/', async (req, res, next) => {
       voiceProvider: voiceProvider || 'edge-tts',
       voiceName,
       voiceReferenceId,
+      defaultMusicId,
+      musicVolume,
+      musicFadeInSeconds,
+      musicFadeOutSeconds,
       initialPrompt: initialPrompt.trim(),
       notes: notes?.trim() || 'Initial version'
     });
 
+    console.log('✅ Niche created successfully:', niche.id);
     res.status(201).json(niche);
   } catch (error) {
+    console.log('❌ Error creating niche:', error.message);
     if (error.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'Niche with this name already exists' });
     }
@@ -84,7 +118,18 @@ router.post('/', async (req, res, next) => {
 
 router.put('/:id', async (req, res, next) => {
   try {
-    const { name, description, icon, voiceProvider, voiceName, voiceReferenceId } = req.body;
+    const { 
+      name, 
+      description, 
+      icon, 
+      voiceProvider, 
+      voiceName, 
+      voiceReferenceId,
+      defaultMusicId,
+      musicVolume,
+      musicFadeInSeconds,
+      musicFadeOutSeconds
+    } = req.body;
 
     // Check if niche exists
     const existing = await nicheModel.getNicheById(req.params.id);
@@ -112,7 +157,11 @@ router.put('/:id', async (req, res, next) => {
       icon: icon || '📁',
       voiceProvider: voiceProvider || 'edge-tts',
       voiceName,
-      voiceReferenceId
+      voiceReferenceId,
+      defaultMusicId,
+      musicVolume,
+      musicFadeInSeconds,
+      musicFadeOutSeconds
     });
 
     res.json(niche);
@@ -157,23 +206,35 @@ router.post('/:id/prompts', async (req, res, next) => {
   try {
     const { version, promptText, notes, setAsActive } = req.body;
 
+    logger.info({ 
+      nicheId: req.params.id, 
+      hasVersion: !!version,
+      hasPromptText: !!promptText,
+      promptTextLength: promptText?.length,
+      body: req.body 
+    }, 'Creating prompt - validation check');
+
     // Check if niche exists
     const niche = await nicheModel.getNicheById(req.params.id);
     if (!niche) {
+      logger.warn({ nicheId: req.params.id }, 'Niche not found');
       return res.status(404).json({ error: 'Niche not found' });
     }
 
     // Validation
     if (!version || !version.trim()) {
+      logger.warn({ version }, 'Version validation failed');
       return res.status(400).json({ error: 'Version is required' });
     }
 
     if (!promptText || !promptText.trim()) {
+      logger.warn({ promptText: promptText?.substring(0, 50) }, 'Prompt text validation failed');
       return res.status(400).json({ error: 'Prompt text is required' });
     }
 
-    if (promptText.length > 5000) {
-      return res.status(400).json({ error: 'Prompt text too long (max 5000 characters)' });
+    if (promptText.length > 6000) {
+      logger.warn({ promptTextLength: promptText.length }, 'Prompt text too long');
+      return res.status(400).json({ error: 'Prompt text too long (max 6000 characters)' });
     }
 
     const prompt = await promptModel.createPrompt({
@@ -185,11 +246,14 @@ router.post('/:id/prompts', async (req, res, next) => {
       setAsActive: setAsActive === true
     });
 
+    logger.info({ promptId: prompt.id, version: prompt.version }, 'Prompt created successfully');
     res.status(201).json(prompt);
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
+      logger.warn({ nicheId: req.params.id, version: req.body.version }, 'Duplicate prompt version');
       return res.status(409).json({ error: 'Prompt version already exists for this niche' });
     }
+    logger.error({ error, nicheId: req.params.id }, 'Error creating prompt');
     next(error);
   }
 });

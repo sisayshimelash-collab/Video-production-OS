@@ -15,6 +15,10 @@ async function getAllNiches() {
       n.voice_provider as voiceProvider,
       n.voice_name as voiceName,
       n.voice_reference_id as voiceReferenceId,
+      n.default_music_id as defaultMusicId,
+      n.music_volume as musicVolume,
+      n.music_fade_in_seconds as musicFadeInSeconds,
+      n.music_fade_out_seconds as musicFadeOutSeconds,
       n.is_active as isActive,
       n.created_at as createdAt,
       n.updated_at as updatedAt
@@ -57,6 +61,10 @@ async function getNicheById(id) {
       voice_provider as voiceProvider,
       voice_name as voiceName,
       voice_reference_id as voiceReferenceId,
+      default_music_id as defaultMusicId,
+      music_volume as musicVolume,
+      music_fade_in_seconds as musicFadeInSeconds,
+      music_fade_out_seconds as musicFadeOutSeconds,
       is_active as isActive,
       created_at as createdAt,
       updated_at as updatedAt
@@ -91,16 +99,18 @@ async function getNicheById(id) {
 /**
  * Create new niche with initial prompt
  */
-async function createNiche({ name, description, icon, voiceProvider, voiceName, voiceReferenceId, initialPrompt, notes }) {
+async function createNiche({ name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds, initialPrompt, notes }) {
   const connection = await pool.getConnection();
   
   try {
     await connection.beginTransaction();
 
-    // Insert niche
+    // Insert niche with music configuration
     const [nicheResult] = await connection.query(
-      'INSERT INTO niches (name, description, icon, voice_provider, voice_name, voice_reference_id) VALUES (?, ?, ?, ?, ?, ?)',
-      [name, description, icon || '📁', voiceProvider || 'edge-tts', voiceName, voiceReferenceId]
+      `INSERT INTO niches 
+       (name, description, icon, voice_provider, voice_name, voice_reference_id, default_music_id, music_volume, music_fade_in_seconds, music_fade_out_seconds) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [name, description, icon || '📁', voiceProvider || 'edge-tts', voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds]
     );
 
     const nicheId = nicheResult.insertId;
@@ -123,24 +133,30 @@ async function createNiche({ name, description, icon, voiceProvider, voiceName, 
 }
 
 /**
- * Update niche metadata (name, description, icon, voice config)
+ * Update niche metadata (name, description, icon, voice config, music config)
  */
-async function updateNiche(id, { name, description, icon, voiceProvider, voiceName, voiceReferenceId }) {
+async function updateNiche(id, { name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds }) {
   await pool.query(
     `UPDATE niches 
-     SET name = ?, description = ?, icon = ?, voice_provider = ?, voice_name = ?, voice_reference_id = ?
+     SET name = ?, description = ?, icon = ?, voice_provider = ?, voice_name = ?, voice_reference_id = ?,
+         default_music_id = ?, music_volume = ?, music_fade_in_seconds = ?, music_fade_out_seconds = ?
      WHERE id = ?`,
-    [name, description, icon, voiceProvider, voiceName, voiceReferenceId, id]
+    [name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds, id]
   );
 
   return await getNicheById(id);
 }
 
 /**
- * Soft delete niche (set is_active = false)
+ * Soft delete niche (set is_active = false and append timestamp to name to free up the name)
  */
 async function deleteNiche(id) {
-  await pool.query('UPDATE niches SET is_active = FALSE WHERE id = ?', [id]);
+  // Append deletion timestamp to name to free it up for reuse
+  const timestamp = Date.now();
+  await pool.query(
+    'UPDATE niches SET is_active = FALSE, name = CONCAT(name, " [deleted-", ?, "]") WHERE id = ?',
+    [timestamp, id]
+  );
   return true;
 }
 

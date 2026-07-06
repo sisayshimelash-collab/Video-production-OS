@@ -14,6 +14,7 @@ async function getContentByNiche(nicheId, pillarId = null) {
       c.title,
       c.description,
       c.script,
+      c.custom_music_id as customMusicId,
       c.is_completed as isCompleted,
       c.is_active as isActive,
       c.created_at as createdAt,
@@ -53,6 +54,7 @@ async function getAllContent() {
       c.title,
       c.description,
       c.script,
+      c.custom_music_id as customMusicId,
       c.is_completed as isCompleted,
       c.is_active as isActive,
       c.created_at as createdAt,
@@ -83,6 +85,7 @@ async function getContentById(id) {
       c.title,
       c.description,
       c.script,
+      c.custom_music_id as customMusicId,
       c.is_completed as isCompleted,
       c.is_active as isActive,
       c.created_at as createdAt,
@@ -103,10 +106,10 @@ async function getContentById(id) {
 /**
  * Create new content item
  */
-async function createContent({ nicheId, pillarId, title, description, script }) {
+async function createContent({ nicheId, pillarId, title, description, script, customMusicId }) {
   const [result] = await pool.query(
-    'INSERT INTO content_library (niche_id, pillar_id, title, description, script) VALUES (?, ?, ?, ?, ?)',
-    [nicheId, pillarId || null, title, description || null, script || null]
+    'INSERT INTO content_library (niche_id, pillar_id, title, description, script, custom_music_id) VALUES (?, ?, ?, ?, ?, ?)',
+    [nicheId, pillarId || null, title, description || null, script || null, customMusicId || null]
   );
 
   return await getContentById(result.insertId);
@@ -115,12 +118,12 @@ async function createContent({ nicheId, pillarId, title, description, script }) 
 /**
  * Update content item
  */
-async function updateContent(id, { title, description, script, pillarId }) {
+async function updateContent(id, { title, description, script, pillarId, customMusicId }) {
   await pool.query(
     `UPDATE content_library 
-     SET title = ?, description = ?, script = ?, pillar_id = ?
+     SET title = ?, description = ?, script = ?, pillar_id = ?, custom_music_id = ?
      WHERE id = ?`,
-    [title, description || null, script || null, pillarId || null, id]
+    [title, description || null, script || null, pillarId || null, customMusicId || null, id]
   );
 
   return await getContentById(id);

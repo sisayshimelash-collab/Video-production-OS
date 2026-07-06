@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { createContentItem, updateContentItem } from '../../lib/api'
+import { useState, useEffect } from 'react'
+import { createContentItem, updateContentItem, fetchMusic } from '../../lib/api'
 
 /**
  * ContentForm - Create or edit content item
@@ -11,8 +11,29 @@ export function ContentForm({ nicheId, pillarId, pillars, item, onSave, onCancel
   const [description, setDescription] = useState(item?.description || '')
   const [script, setScript] = useState(item?.script || '')
   const [selectedPillarId, setSelectedPillarId] = useState(pillarId || item?.pillarId || '')
+  const [customMusicId, setCustomMusicId] = useState(item?.customMusicId || null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
+  
+  // Music library
+  const [musicTracks, setMusicTracks] = useState([])
+  const [loadingMusic, setLoadingMusic] = useState(false)
+  
+  useEffect(() => {
+    loadMusicLibrary()
+  }, [])
+  
+  async function loadMusicLibrary() {
+    try {
+      setLoadingMusic(true)
+      const data = await fetchMusic()
+      setMusicTracks(data || [])
+    } catch (err) {
+      console.error('Failed to load music library:', err)
+    } finally {
+      setLoadingMusic(false)
+    }
+  }
 
   const canSubmit = title.trim().length > 0
 
@@ -28,7 +49,8 @@ export function ContentForm({ nicheId, pillarId, pillars, item, onSave, onCancel
         title: title.trim(),
         description: description.trim() || null,
         script: script.trim() || null,
-        pillarId: selectedPillarId || null
+        pillarId: selectedPillarId || null,
+        customMusicId: customMusicId || null
       }
 
       if (isEdit) {
@@ -151,6 +173,36 @@ export function ContentForm({ nicheId, pillarId, pillars, item, onSave, onCancel
             <p className="mt-1 text-xs text-zinc-500">
               💡 Tip: You can save the idea first and add the script later. The "Generate Video" button will appear once you add a script.
             </p>
+          </div>
+
+          {/* Custom Music Override */}
+          <div className="border-t border-zinc-200 pt-4">
+            <label className="block text-sm font-medium text-zinc-700 mb-1">
+              Custom Music (optional)
+            </label>
+            <select
+              value={customMusicId || ''}
+              onChange={(e) => setCustomMusicId(e.target.value ? parseInt(e.target.value) : null)}
+              className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Use niche default music</option>
+              {musicTracks.map(track => (
+                <option key={track.id} value={track.id}>
+                  {track.name} ({track.mood} • {Math.floor(track.durationSeconds / 60)}:{Math.floor(track.durationSeconds % 60).toString().padStart(2, '0')})
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-zinc-500">
+              Override the default niche music for this specific video
+            </p>
+            {loadingMusic && (
+              <p className="mt-1 text-xs text-zinc-500">Loading music library...</p>
+            )}
+            {!loadingMusic && musicTracks.length === 0 && (
+              <p className="mt-1 text-xs text-blue-600">
+                💡 Upload music in Settings → Music Library
+              </p>
+            )}
           </div>
 
           {/* Actions */}

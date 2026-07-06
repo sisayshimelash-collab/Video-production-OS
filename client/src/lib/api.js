@@ -35,6 +35,62 @@ api.interceptors.response.use(
 
 export default api
 
+// ─── Music Library API ─────────────────────────────────────────────────────────
+
+/**
+ * Fetch all music tracks
+ */
+export async function fetchMusic() {
+  const response = await api.get('/music')
+  return response.data.music
+}
+
+/**
+ * Fetch single music track by ID
+ */
+export async function fetchMusicById(id) {
+  const response = await api.get(`/music/${id}`)
+  return response.data.music
+}
+
+/**
+ * Fetch music library statistics
+ */
+export async function fetchMusicStats() {
+  const response = await api.get('/music/stats')
+  return response.data.stats
+}
+
+/**
+ * Upload new music track
+ * @param {FormData} formData - Form data with file and metadata
+ */
+export async function uploadMusic(formData) {
+  const response = await api.post('/music', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000, // 2 minutes for large files
+  })
+  return response.data
+}
+
+/**
+ * Update music track metadata
+ */
+export async function updateMusic(id, data) {
+  const response = await api.put(`/music/${id}`, data)
+  return response.data
+}
+
+/**
+ * Delete music track
+ * @param {number} id - Music ID
+ * @param {boolean} deleteFile - Also delete the file from disk
+ */
+export async function deleteMusic(id, deleteFile = false) {
+  const response = await api.delete(`/music/${id}?deleteFile=${deleteFile}`)
+  return response.data
+}
+
 // ─── Niche Management API ─────────────────────────────────────────────────────
 
 /**
