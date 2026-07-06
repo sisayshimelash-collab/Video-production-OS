@@ -92,24 +92,27 @@ async function ensureCharacterReference(job) {
 /**
  * Generates a single scene's image with character consistency.
  * 
- * @param {object} scene - Expects scene.imagePrompt, scene.index
+ * @param {object} scene - Expects scene.imagePrompt OR scene.visualPrompt, scene.index
  * @param {object} characterInfo - From ensureCharacterReference()
  * @param {object} job - For resolution and model settings
  * @returns {Promise<{type: string, path: string}|null>}
  */
 async function generateSceneAsset(scene, characterInfo, job) {
-  if (!scene.imagePrompt) {
-    console.error(`[ai-generation] ❌ Scene ${scene.index} missing imagePrompt`);
+  // Use imagePrompt if available (from Gemini image mode), otherwise fall back to visualPrompt
+  const scenePrompt = scene.imagePrompt || scene.visualPrompt || scene.text;
+  
+  if (!scenePrompt) {
+    console.error(`[ai-generation] ❌ Scene ${scene.index} has no prompt`);
     return null;
   }
 
   const { width, height } = getResolutionForMode(job.videoMode);
-  const model = job.assetModel || 'flux';
+  const model = job.characterModel || job.assetModel || 'flux';
 
   // Build full prompt with character consistency
-  const fullPrompt = buildConsistentPrompt(scene.imagePrompt, characterInfo, job);
+  const fullPrompt = buildConsistentPrompt(scenePrompt, characterInfo, job);
 
-  console.log(`[ai-generation] 🎬 Generating scene ${scene.index}/${job.scenes.length}...`);
+  console.log(`[ai-generation] 🎬 Generating scene ${scene.index}/${job.scenes?.length || '?'}...`);
   console.log(`[ai-generation]    Model: ${model}, Resolution: ${width}x${height}`);
   console.log(`[ai-generation]    Prompt: ${fullPrompt.slice(0, 100)}...`);
 
