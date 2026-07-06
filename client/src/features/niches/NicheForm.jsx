@@ -53,6 +53,15 @@ export function NicheForm({ niche, onSave, onCancel }) {
   // Music library
   const [musicTracks, setMusicTracks] = useState([])
   const [loadingMusic, setLoadingMusic] = useState(false)
+  
+  // AI Generation Configuration (Phase 2)
+  const [visualMode, setVisualMode] = useState(niche?.visualMode || 'stock')
+  const [characterDescription, setCharacterDescription] = useState(niche?.characterDescription || '')
+  const [characterModel, setCharacterModel] = useState(niche?.characterModel || 'flux')
+  const [characterSeed, setCharacterSeed] = useState(niche?.characterSeed || '')
+  const [characterStyle, setCharacterStyle] = useState(niche?.characterStyle || '')
+  const [characterNegativePrompt, setCharacterNegativePrompt] = useState(niche?.characterNegativePrompt || '')
+  const [consistencyStrength, setConsistencyStrength] = useState(niche?.consistencyStrength || 'high')
 
   useEffect(() => {
     loadCustomVoices()
@@ -105,7 +114,15 @@ export function NicheForm({ niche, onSave, onCancel }) {
         defaultMusicId: defaultMusicId || null,
         musicVolume: parseFloat(musicVolume),
         musicFadeInSeconds: parseFloat(musicFadeInSeconds),
-        musicFadeOutSeconds: parseFloat(musicFadeOutSeconds)
+        musicFadeOutSeconds: parseFloat(musicFadeOutSeconds),
+        // AI Generation fields
+        visualMode,
+        characterDescription: characterDescription.trim() || null,
+        characterModel,
+        characterSeed: characterSeed ? parseInt(characterSeed) : null,
+        characterStyle: characterStyle.trim() || null,
+        characterNegativePrompt: characterNegativePrompt.trim() || null,
+        consistencyStrength
       }
 
       if (isEdit) {
@@ -356,6 +373,172 @@ export function NicheForm({ niche, onSave, onCancel }) {
                       onChange={(e) => setMusicFadeOutSeconds(parseFloat(e.target.value))}
                       className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* AI Image Generation Configuration */}
+          <div className="border-t border-zinc-200 pt-4">
+            <h3 className="text-sm font-semibold text-zinc-700 mb-3">
+              🎨 Visual Source
+            </h3>
+            
+            {/* Visual Mode Selector */}
+            <div className="mb-3">
+              <label className="block text-sm font-medium text-zinc-700 mb-1">
+                Image Source *
+              </label>
+              <select
+                value={visualMode}
+                onChange={(e) => setVisualMode(e.target.value)}
+                className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="stock">📸 Stock Photos/Videos (Pexels, Pixabay)</option>
+                <option value="ai_generated">🤖 AI-Generated Images (FREE - Pollinations.ai)</option>
+              </select>
+              <p className="mt-1 text-xs text-zinc-500">
+                {visualMode === 'stock' 
+                  ? 'Use real photos and videos from stock sites (generic, no character consistency)'
+                  : 'Generate custom images with consistent characters (perfect for stories, branded content)'}
+              </p>
+            </div>
+
+            {/* AI Generation Settings (only if ai_generated selected) */}
+            {visualMode === 'ai_generated' && (
+              <div className="space-y-3 bg-gradient-to-br from-purple-50 to-pink-50 p-4 rounded-lg border border-purple-200">
+                <div className="flex items-start gap-2 mb-2">
+                  <svg className="w-5 h-5 text-purple-600 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z" />
+                  </svg>
+                  <div>
+                    <h4 className="text-sm font-semibold text-purple-900">Character Consistency</h4>
+                    <p className="text-xs text-purple-700">Define your character once, appears consistently across all scenes</p>
+                  </div>
+                </div>
+
+                {/* Character Description */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Character Description *
+                  </label>
+                  <textarea
+                    value={characterDescription}
+                    onChange={(e) => setCharacterDescription(e.target.value)}
+                    placeholder="Example: a simple stick figure character with perfectly round head (50px diameter), straight vertical body (2px thick, 80px tall), horizontal arms (40px wide), straight legs (30px each), pure black lines on white background, minimalist geometric style"
+                    rows={4}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Describe ONLY the character's fixed appearance (face, body, colors, style). Do NOT describe actions or scenes.
+                  </p>
+                </div>
+
+                {/* Character Style (Phase 2) */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Style Keywords
+                  </label>
+                  <input
+                    type="text"
+                    value={characterStyle}
+                    onChange={(e) => setCharacterStyle(e.target.value)}
+                    placeholder="minimalist geometric art, vector style, flat colors, uniform line weight"
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Art style keywords to reinforce visual consistency (Phase 2 enhancement)
+                  </p>
+                </div>
+
+                {/* Character Model */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    AI Model
+                  </label>
+                  <select
+                    value={characterModel}
+                    onChange={(e) => setCharacterModel(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  >
+                    <option value="flux">Flux (Balanced - Best for most cases)</option>
+                    <option value="flux-realism">Flux Realism (Photorealistic)</option>
+                    <option value="flux-anime">Flux Anime (Anime/Manga style)</option>
+                    <option value="flux-3d">Flux 3D (3D rendered look)</option>
+                    <option value="turbo">Turbo (Fastest, lower quality)</option>
+                  </select>
+                </div>
+
+                {/* Character Seed */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Character Seed (Optional)
+                  </label>
+                  <input
+                    type="number"
+                    value={characterSeed}
+                    onChange={(e) => setCharacterSeed(e.target.value)}
+                    placeholder="Leave empty for random (e.g., 123456)"
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Fixed seed = same character across ALL videos in this niche. Leave empty to generate unique character per video.
+                  </p>
+                </div>
+
+                {/* Negative Prompt (Phase 2) */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Negative Prompt (Things to Avoid)
+                  </label>
+                  <textarea
+                    value={characterNegativePrompt}
+                    onChange={(e) => setCharacterNegativePrompt(e.target.value)}
+                    placeholder="multiple characters, variations in design, different proportions, 3D rendering, realistic style, shadows, gradients, color"
+                    rows={2}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Specify unwanted elements to improve consistency (Phase 2 enhancement)
+                  </p>
+                </div>
+
+                {/* Consistency Strength (Phase 2) */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 mb-1">
+                    Consistency Strength
+                  </label>
+                  <select
+                    value={consistencyStrength}
+                    onChange={(e) => setConsistencyStrength(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  >
+                    <option value="low">Low (Artistic freedom, may vary)</option>
+                    <option value="medium">Medium (Balanced)</option>
+                    <option value="high">High (Recommended - Strong consistency)</option>
+                    <option value="maximum">Maximum (Strictest consistency)</option>
+                  </select>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    How aggressively to enforce character consistency (Phase 2 enhancement)
+                  </p>
+                </div>
+
+                {/* Info Box */}
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mt-3">
+                  <div className="flex gap-2">
+                    <svg className="w-5 h-5 text-blue-600 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                    </svg>
+                    <div className="text-xs text-blue-800">
+                      <p className="font-semibold mb-1">💡 Tips for Best Results:</p>
+                      <ul className="list-disc list-inside space-y-0.5">
+                        <li>Be VERY specific about measurements (50px head, 80px body)</li>
+                        <li>Simpler characters = better consistency (stick figures work great!)</li>
+                        <li>Use "high" or "maximum" consistency for professional content</li>
+                        <li>Test your character first before creating full videos</li>
+                      </ul>
+                    </div>
                   </div>
                 </div>
               </div>

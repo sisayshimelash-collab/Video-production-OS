@@ -19,6 +19,13 @@ async function getAllNiches() {
       n.music_volume as musicVolume,
       n.music_fade_in_seconds as musicFadeInSeconds,
       n.music_fade_out_seconds as musicFadeOutSeconds,
+      n.visual_mode as visualMode,
+      n.character_description as characterDescription,
+      n.character_model as characterModel,
+      n.character_seed as characterSeed,
+      n.character_style as characterStyle,
+      n.character_negative_prompt as characterNegativePrompt,
+      n.consistency_strength as consistencyStrength,
       n.is_active as isActive,
       n.created_at as createdAt,
       n.updated_at as updatedAt
@@ -65,6 +72,13 @@ async function getNicheById(id) {
       music_volume as musicVolume,
       music_fade_in_seconds as musicFadeInSeconds,
       music_fade_out_seconds as musicFadeOutSeconds,
+      visual_mode as visualMode,
+      character_description as characterDescription,
+      character_model as characterModel,
+      character_seed as characterSeed,
+      character_style as characterStyle,
+      character_negative_prompt as characterNegativePrompt,
+      consistency_strength as consistencyStrength,
       is_active as isActive,
       created_at as createdAt,
       updated_at as updatedAt
@@ -99,18 +113,30 @@ async function getNicheById(id) {
 /**
  * Create new niche with initial prompt
  */
-async function createNiche({ name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds, initialPrompt, notes }) {
+async function createNiche({ 
+  name, description, icon, voiceProvider, voiceName, voiceReferenceId, 
+  defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds, 
+  visualMode, characterDescription, characterModel, characterSeed, 
+  characterStyle, characterNegativePrompt, consistencyStrength,
+  initialPrompt, notes 
+}) {
   const connection = await pool.getConnection();
   
   try {
     await connection.beginTransaction();
 
-    // Insert niche with music configuration
+    // Insert niche with music configuration AND AI generation fields
     const [nicheResult] = await connection.query(
       `INSERT INTO niches 
-       (name, description, icon, voice_provider, voice_name, voice_reference_id, default_music_id, music_volume, music_fade_in_seconds, music_fade_out_seconds) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [name, description, icon || '📁', voiceProvider || 'edge-tts', voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds]
+       (name, description, icon, voice_provider, voice_name, voice_reference_id, 
+        default_music_id, music_volume, music_fade_in_seconds, music_fade_out_seconds,
+        visual_mode, character_description, character_model, character_seed,
+        character_style, character_negative_prompt, consistency_strength) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [name, description, icon || '📁', voiceProvider || 'edge-tts', voiceName, voiceReferenceId, 
+       defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds,
+       visualMode || 'stock', characterDescription, characterModel || 'flux', characterSeed,
+       characterStyle, characterNegativePrompt, consistencyStrength || 'high']
     );
 
     const nicheId = nicheResult.insertId;
@@ -133,15 +159,25 @@ async function createNiche({ name, description, icon, voiceProvider, voiceName, 
 }
 
 /**
- * Update niche metadata (name, description, icon, voice config, music config)
+ * Update niche metadata (name, description, icon, voice config, music config, AI generation settings)
  */
-async function updateNiche(id, { name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds }) {
+async function updateNiche(id, { 
+  name, description, icon, voiceProvider, voiceName, voiceReferenceId, 
+  defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds,
+  visualMode, characterDescription, characterModel, characterSeed,
+  characterStyle, characterNegativePrompt, consistencyStrength
+}) {
   await pool.query(
     `UPDATE niches 
      SET name = ?, description = ?, icon = ?, voice_provider = ?, voice_name = ?, voice_reference_id = ?,
-         default_music_id = ?, music_volume = ?, music_fade_in_seconds = ?, music_fade_out_seconds = ?
+         default_music_id = ?, music_volume = ?, music_fade_in_seconds = ?, music_fade_out_seconds = ?,
+         visual_mode = ?, character_description = ?, character_model = ?, character_seed = ?,
+         character_style = ?, character_negative_prompt = ?, consistency_strength = ?
      WHERE id = ?`,
-    [name, description, icon, voiceProvider, voiceName, voiceReferenceId, defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds, id]
+    [name, description, icon, voiceProvider, voiceName, voiceReferenceId, 
+     defaultMusicId, musicVolume, musicFadeInSeconds, musicFadeOutSeconds,
+     visualMode, characterDescription, characterModel, characterSeed,
+     characterStyle, characterNegativePrompt, consistencyStrength, id]
   );
 
   return await getNicheById(id);
