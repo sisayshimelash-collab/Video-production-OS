@@ -205,8 +205,20 @@ router.post('/', async (req, res, next) => {
       resolvedNicheId,
       nicheName: nicheData?.name || null,
       resolvedProvider,
-      resolvedVoice
+      resolvedVoice,
+      assetSource: nicheData?.visualMode || 'stock'
     });
+
+    // Prepare AI generation settings from niche (if available)
+    const aiSettings = nicheData ? {
+      visualMode: nicheData.visualMode || 'stock',
+      characterDescription: nicheData.characterDescription,
+      characterModel: nicheData.characterModel || 'flux',
+      characterSeed: nicheData.characterSeed,
+      characterStyle: nicheData.characterStyle,
+      characterNegativePrompt: nicheData.characterNegativePrompt,
+      consistencyStrength: nicheData.consistencyStrength || 'high'
+    } : null;
 
     const job = jobManager.createJob(
       trimmed, 
@@ -217,13 +229,16 @@ router.post('/', async (req, res, next) => {
       resolvedAllowQuoteCards,
       resolvedCustomPrompt,
       resolvedNicheId,
-      nicheData ? nicheData.name : null
+      nicheData ? nicheData.name : null,
+      aiSettings  // NEW: Pass AI settings from niche
     );
     
     console.log('✅ jobs.routes.js - Job created:', {
       jobId: job.id,
       customPromptInState: job.customPrompt ? `${job.customPrompt.substring(0, 50)}...` : null,
-      customPromptLengthInState: job.customPrompt?.length || 0
+      customPromptLengthInState: job.customPrompt?.length || 0,
+      assetSource: job.assetSource,
+      hasCharacterDescription: !!job.characterDescription
     });
 
     // Start pipeline in the background — do NOT await

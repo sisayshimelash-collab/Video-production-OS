@@ -11,6 +11,7 @@ const pixabayProvider = require("./providers/pixabay.provider");
 const unsplashProvider = require("./providers/unsplash.provider");
 const wikimediaProvider = require("./providers/wikimedia.provider");
 const { EntityCacheService } = require("../entity/entity-cache.service");
+const aiGeneration = require("../image-gen/ai-generation.service"); // NEW: AI generation
 
 /**
  * Resource Manager — Asset Router

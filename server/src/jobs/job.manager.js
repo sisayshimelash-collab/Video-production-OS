@@ -72,9 +72,10 @@ function persistJob(job) {
  * @param {string|null} customPrompt      - Custom AI prompt for keyword generation (optional)
  * @param {number|null} nicheId           - Niche ID from database (optional)
  * @param {string|null} nicheName         - Niche name for display (optional)
+ * @param {Object|null} aiSettings        - AI generation settings from niche (optional)
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null) {
+function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null, aiSettings = null) {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -92,6 +93,16 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     customPrompt,      // stored so pipeline can pass to Gemini enrichment
     nicheId,           // stored for analytics and prompt usage tracking
     nicheName,         // stored for display in UI
+    
+    // AI Image Generation settings (from niche)
+    assetSource: aiSettings?.visualMode || 'stock',
+    characterDescription: aiSettings?.characterDescription || null,
+    characterModel: aiSettings?.characterModel || 'flux',
+    characterSeed: aiSettings?.characterSeed || null,
+    characterStyle: aiSettings?.characterStyle || null,
+    characterNegativePrompt: aiSettings?.characterNegativePrompt || null,
+    consistencyStrength: aiSettings?.consistencyStrength || 'high',
+    
     scenes: [],
     outputPath: null,
     thumbnailPath: null,
@@ -113,7 +124,9 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     allowQuoteCards, 
     hasCustomPrompt: !!customPrompt,
     nicheId,
-    nicheName
+    nicheName,
+    assetSource: job.assetSource,
+    hasCharacterDescription: !!job.characterDescription
   }, 'Job created');
   return job;
 }

@@ -18,6 +18,7 @@ const { renderVideo } = require("../services/video/video.service");
 const { selectMusicForJob } = require("../services/music/music-selector.service");
 const { assignVoicesToScenes } = require("../services/voice/voice-assignment.service");
 const voicePoolModel = require("../models/voice-pool.model");
+const aiGeneration = require("../services/image-gen/ai-generation.service"); // NEW: AI image generation
 
 /**
  * Pipeline Orchestrator — AUDIO-FIRST ARCHITECTURE
@@ -323,15 +324,55 @@ async function runPipeline(jobId) {
   // --- Stage 3: FETCHING ASSETS (NOW AFTER AUDIO) ---
   let scenesWithAssets;
   try {
-    scenesWithAssets = await fetchAllSceneAssets(
-      scenesWithAudio,
-      jobId,
-      log,
-      (progress) => jobManager.updateProgress(jobId, progress),
-      modeConfig, // Pass mode config for asset selection preferences
-      initialJob.useWikimedia, // Pass Wikimedia setting from job
-      initialJob.allowQuoteCards, // Pass quote card setting from job
-    );
+    // BRANCH: AI Image Generation vs Stock Assets
+    if (initialJob.assetSource === 'ai_generated') {
+      // AI GENERATION PATH
+      log.info({ 
+        assetSource: 'ai_generated', 
+        characterModel: initialJob.characterModel,
+        hasCharacterDescription: !!initialJob.characterDescription 
+      }, 'Using AI image generation for assets');
+
+      // Ensure character reference exists once per job
+      const characterInfo = await aiGeneration.ensureCharacterReference(initialJob);
+      
+      if (!characterInfo.seed) {
+        throw new Error('Failed to generate character reference for AI image generation');
+      }
+
+      // Generate assets for all scenes with progress updates
+      let completedCount = 0;
+      for (const scene of scenesWithAudio) {
+        const asset = await aiGeneration.generateSceneAsset(scene, characterInfo, initialJob);
+        scene.asset = asset;
+        
+        completedCount++;
+        jobManager.updateProgress(jobId, {
+          stage: "fetching_assets",
+          percent: Math.floor((completedCount / scenesWithAudio.length) * 100),
+          message: `Generating AI image ${completedCount}/${scenesWithAudio.length}...`,
+        });
+
+        // Rate limit protection
+        if (completedCount < scenesWithAudio.length) {
+          await new Promise(resolve => setTimeout(resolve, 2000)); // 2 second delay
+        }
+      }
+
+      scenesWithAssets = scenesWithAudio;
+      
+    } else {
+      // STOCK ASSETS PATH (existing)
+      scenesWithAssets = await fetchAllSceneAssets(
+        scenesWithAudio,
+        jobId,
+        log,
+        (progress) => jobManager.updateProgress(jobId, progress),
+        modeConfig, // Pass mode config for asset selection preferences
+        initialJob.useWikimedia, // Pass Wikimedia setting from job
+        initialJob.allowQuoteCards, // Pass quote card setting from job
+      );
+    }
 
     jobManager.transitionJob(jobId, "RENDERING", {
       scenes: scenesWithAssets,
