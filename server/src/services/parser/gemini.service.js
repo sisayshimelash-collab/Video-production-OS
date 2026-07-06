@@ -1,7 +1,7 @@
 "use strict";
 
 const { buildLocalPrompt } = require("./prompt.service");
-const { buildTwoPassPrompt, validateKeywords } = require("./two-pass-prompt");
+const { buildTwoPassPrompt, validateKeywords, stripStyleTerms, STYLE_TERM_BLOCKLIST } = require("./two-pass-prompt");
 
 /**
  * Gemini Scene Intelligence Service (TWO-PASS PIPELINE)
@@ -109,6 +109,8 @@ Return ONLY valid JSON array format (no markdown, no code blocks):
     "scene": 1,
     "visualPrimitive": "stock",
     "emotionalPeak": false,
+    "entityReference": false,
+    "entityName": null,
     "assetFallback": {
       "searchKeywords": "your keywords here based on user instructions",
       "searchKeywordsFallback": "fallback keywords",
@@ -140,14 +142,26 @@ CRITICAL RULES:
 4. Match the scene's content and mood
 
 FOR EACH SCENE, OUTPUT:
-- primaryKeywords: specific, descriptive phrase
-- fallbackKeywords: alternative phrase if primary fails
+- primaryKeywords: specific, descriptive phrase (NO real names)
+- fallbackKeywords: alternative phrase if primary fails (NO real names)
+- entityReference: boolean - true if scene mentions a real named person/place/organization
+- entityName: string or null - the actual entity name if entityReference is true
 
-AVOID:
+AVOID IN KEYWORDS:
 - Person names (use "historical figure" instead)
+- Place names (use "landmark" or "location" instead)
+- Organization names (use "company" or "institution" instead)
 - Abstract concepts (use visible elements instead)
 - Single words (too broad)
 - Phrases longer than 5 words
+
+ENTITY DETECTION RULES:
+- Set entityReference=true ONLY for real, notable proper nouns (people, places, organizations)
+- Set entityName to the exact name mentioned in the scene
+- Examples: "Jeff Bezos" → entityReference=true, entityName="Jeff Bezos"
+- Examples: "Kodak" → entityReference=true, entityName="Kodak"
+- Examples: "Eiffel Tower" → entityReference=true, entityName="Eiffel Tower"
+- If no real entity mentioned → entityReference=false, entityName=null
 
 SCRIPT CONTEXT:
 """
@@ -163,6 +177,8 @@ OUTPUT FORMAT (valid JSON only, no markdown):
     "scene": 1,
     "visualPrimitive": "stock",
     "emotionalPeak": false,
+    "entityReference": false,
+    "entityName": null,
     "assetFallback": {
       "searchKeywords": "primary keywords here",
       "searchKeywordsFallback": "fallback keywords here",
@@ -170,6 +186,8 @@ OUTPUT FORMAT (valid JSON only, no markdown):
     }
   }
 ]
+
+CRITICAL: Always include entityReference and entityName fields in EVERY scene object.
 
 Return ONLY the JSON array. No explanations, no markdown code blocks.
 `;
@@ -487,6 +505,7 @@ const STYLE_PROFILES = [
  * Returns a safe default if anything is missing or malformed.
  * 
  * CRITICAL: All forbidden primitives are automatically converted to "stock"
+ * NEW: Extracts entityReference and entityName for Wikimedia routing
  *
  * @param {Object} raw        - Raw contract from Gemini
  * @param {Object} scene      - Original scene (for fallback values)
@@ -512,8 +531,14 @@ function validateContract(raw, scene) {
   const searchKeywords =
     typeof raw?.assetFallback?.searchKeywords === "string" &&
     raw.assetFallback.searchKeywords.trim().length > 2
-      ? raw.assetFallback.searchKeywords.trim().toLowerCase().slice(0, 80)
+      ? raw.assetFallback.searchKeywords.trim().toLowerCase().slice(0, 200)
       : scene.visualPrompt; // fall back to locally-generated prompt
+
+  // NEW: Extract entity information for Wikimedia routing
+  const entityReference = Boolean(raw?.entityReference);
+  const entityName = entityReference && typeof raw?.entityName === "string" 
+    ? raw.entityName.trim() 
+    : null;
 
   // Since primitives are disabled, componentData is always null
   const componentData = null;
@@ -523,6 +548,8 @@ function validateContract(raw, scene) {
     emotionalPeak: Boolean(raw?.emotionalPeak),
     componentData,
     assetFallback: { searchKeywords, styleProfile },
+    entityReference,  // NEW: Pass through to scene
+    entityName,       // NEW: Pass through to scene
   };
 }
 
@@ -915,20 +942,39 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
     primitive = "stock";
   }
   
-  // Validate keywords_primary
-  const keywordsPrimary = typeof raw?.keywords_primary === "string" 
-    ? raw.keywords_primary.trim().toLowerCase().slice(0, 80)
+  // Validate keywords_primary (support both snake_case and camelCase for compatibility)
+  // INCREASED LIMITS: 80→200 for primary, 60→150 for fallback to prevent truncation
+  // STRIP STYLE TERMS: Remove camera/lighting jargon that Gemini sometimes adds
+  const rawPrimary = typeof raw?.keywords_primary === "string" 
+    ? raw.keywords_primary
+    : typeof raw?.primaryKeywords === "string"
+    ? raw.primaryKeywords
     : scene.visualPrompt;
-    
-  const keywordsFallback = typeof raw?.keywords_fallback === "string"
-    ? raw.keywords_fallback.trim().toLowerCase().slice(0, 60)
-    : keywordsPrimary.split(' ').slice(0, 3).join(' '); // Simpler fallback
+  
+  const rawFallback = typeof raw?.keywords_fallback === "string"
+    ? raw.keywords_fallback
+    : typeof raw?.fallbackKeywords === "string"
+    ? raw.fallbackKeywords
+    : rawPrimary.split(' ').slice(0, 3).join(' '); // Simpler fallback
+  
+  // Strip style terms BEFORE truncation (so we don't waste characters on banned terms)
+  const keywordsPrimary = stripStyleTerms(rawPrimary).trim().toLowerCase().slice(0, 200);
+  const keywordsFallback = stripStyleTerms(rawFallback).trim().toLowerCase().slice(0, 150);
+  
+  // Log if we stripped anything
+  if (rawPrimary !== keywordsPrimary && keywordsPrimary.length < rawPrimary.length - 10) {
+    log.warn({
+      sceneNumber: raw.scene_number || raw.scene,
+      original: rawPrimary.slice(0, 100),
+      cleaned: keywordsPrimary.slice(0, 100)
+    }, "Stripped style terms from Gemini-generated keywords");
+  }
   
   // Validate keywords against blocklist
   const validation = validateKeywords(keywordsPrimary);
   if (!validation.valid) {
     log.warn({
-      sceneNumber: raw.scene_number,
+      sceneNumber: raw.scene_number || raw.scene,
       keywords: keywordsPrimary,
       blockedWords: validation.blockedWords
     }, "Scene keywords contain abstract/emotion words (likely to fail stock search)");
@@ -945,7 +991,7 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
       
       if (!keywordsIncludeCanonical) {
         log.warn({
-          sceneNumber: raw.scene_number,
+          sceneNumber: raw.scene_number || raw.scene,
           sceneText: scene.text.slice(0, 100),
           subject: subject.subject,
           canonicalKeyword: subject.canonical_keyword,
@@ -960,6 +1006,12 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
     ? raw.styleProfile
     : "dark_cinematic";
   
+  // NEW: Extract entity information for Wikimedia routing (support both formats)
+  const entityReference = Boolean(raw?.entity_reference || raw?.entityReference);
+  const entityName = entityReference && typeof (raw?.entity_name || raw?.entityName) === "string" 
+    ? (raw.entity_name || raw.entityName).trim() 
+    : null;
+  
   return {
     visualPrimitive: primitive,
     emotionalPeak: false, // Two-pass doesn't use emotionalPeak yet
@@ -969,6 +1021,8 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
       searchKeywordsFallback: keywordsFallback, // NEW: fallback keywords
       styleProfile
     },
+    entityReference,  // NEW: Pass through to scene
+    entityName,       // NEW: Pass through to scene
     twoPassMetadata: {
       recurringSubjects: recurringSubjectNames,
       keywordValidation: validation,
@@ -1016,9 +1070,28 @@ function parseTwoPassResponse(rawText, expectedCount, log) {
       );
     }
     
+    // CRITICAL FIX: Strip style terms from canonical_keyword in recurring_subjects
+    const cleanedRecurringSubjects = (parsed.recurring_subjects || []).map(subject => {
+      const originalCanonical = subject.canonical_keyword || '';
+      const cleanedCanonical = stripStyleTerms(originalCanonical);
+      
+      if (cleanedCanonical !== originalCanonical) {
+        log.warn({
+          subject: subject.subject,
+          originalCanonical: originalCanonical.slice(0, 100),
+          cleanedCanonical: cleanedCanonical.slice(0, 100)
+        }, "⚠️ Gemini added style terms to canonical_keyword - stripped automatically");
+      }
+      
+      return {
+        ...subject,
+        canonical_keyword: cleanedCanonical
+      };
+    });
+    
     return {
       summary: parsed.summary || { subject: "Unknown", narrative_arc: "Unknown", tone: "documentary" },
-      recurringSubjects: parsed.recurring_subjects || [],
+      recurringSubjects: cleanedRecurringSubjects,
       scenes: parsed.scenes || []
     };
   } catch (err) {
@@ -1077,6 +1150,21 @@ async function enrichScenesWithGeminiTwoPass(fullScript, scenes, apiKey, log, na
     // Build two-pass prompt (with custom prompt if provided)
     const prompt = buildTwoPassPrompt(fullScript, scenes, customPrompt);
     log.debug({ promptLength: prompt.length, sceneCount: scenes.length, hasCustomPrompt: !!(customPrompt && customPrompt.trim().length > 0) }, "Calling Gemini with two-pass prompt");
+    
+    // Log a snippet of the prompt to verify entity instructions are included
+    if (prompt.includes('entity_reference')) {
+      log.info("✅ Two-pass prompt includes entity detection instructions");
+    } else {
+      log.warn("⚠️ Two-pass prompt MISSING entity detection instructions!");
+    }
+    
+    // DEBUG: Log first 500 chars of prompt to diagnose style prefix issue
+    if (customPrompt && customPrompt.includes('Quiet Mind')) {
+      log.info({ 
+        promptPreview: prompt.substring(0, 1000),
+        customPromptPreview: customPrompt.substring(0, 500)
+      }, "Quiet Mind niche - prompt preview for diagnosis");
+    }
 
     // Make the API call (still just ONE call)
     const responseText = await callGeminiChunk(ai, prompt, scenes.length, log);
@@ -1088,6 +1176,20 @@ async function enrichScenesWithGeminiTwoPass(fullScript, scenes, apiKey, log, na
       scenes.length,
       log
     );
+    
+    // Log sample raw response to diagnose entity field issue
+    if (sceneContracts && sceneContracts.length > 0) {
+      const firstScene = sceneContracts[0];
+      log.info({
+        sampleScene: {
+          hasEntityReference: 'entity_reference' in firstScene || 'entityReference' in firstScene,
+          hasEntityName: 'entity_name' in firstScene || 'entityName' in firstScene,
+          hasKeywordsPrimary: 'keywords_primary' in firstScene,
+          hasPrimaryKeywords: 'primaryKeywords' in firstScene,
+          fields: Object.keys(firstScene)
+        }
+      }, "Sample Gemini response structure");
+    }
 
     log.info({ summary, recurringSubjectCount: recurringSubjects.length }, "Two-pass global analysis complete");
 

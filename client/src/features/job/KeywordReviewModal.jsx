@@ -22,6 +22,8 @@ export function KeywordReviewModal({ job, onApprove, onError }) {
       job.scenes.map((scene) => ({
         scene: scene.index + 1,
         text: scene.text,
+        entityReference: scene.visualContract?.entityReference ?? false,
+        entityName: scene.visualContract?.entityName ?? null,
         primaryKeywords: scene.visualContract?.assetFallback?.searchKeywords || scene.searchKeywords || '',
         fallbackKeywords: scene.visualContract?.assetFallback?.searchKeywordsFallback || scene.searchKeywordsFallback || '',
       })),

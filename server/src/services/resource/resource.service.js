@@ -772,13 +772,41 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
   );
 
   // ── ENTITY-AWARE ROUTING: Check for detected entities (REQ-4.1, REQ-4.2, REQ-4.3) ──
-  const entityDetection = scene.entityDetection;
+  // NEW: Support both batchDetectEntities (scene.entityDetection) and Gemini-provided entities (scene.visualContract)
+  
+  // Priority 1: Check Gemini-provided entity fields (fast, no separate API call needed)
+  let entityDetection = null;
+  if (contract?.entityReference && contract?.entityName && useWikimedia) {
+    // Convert Gemini format to entityDetection format
+    entityDetection = {
+      entities: [{
+        name: contract.entityName,
+        type: 'unknown', // Gemini doesn't classify type yet
+        confidence: 0.9,  // High confidence since Gemini explicitly flagged it
+        source: 'gemini_keyword_generation'
+      }],
+      source: 'gemini_inline'
+    };
+    
+    sceneLog.info(
+      { 
+        entityName: contract.entityName,
+        source: 'gemini_inline'
+      },
+      "Entity detected during Gemini keyword generation (inline mode)"
+    );
+  }
+  // Priority 2: Fall back to separate entity detection (scene.entityDetection)
+  else if (scene.entityDetection) {
+    entityDetection = scene.entityDetection;
+  }
 
   sceneLog.info(
     {
       hasEntityDetection: !!entityDetection,
       entityCount: entityDetection?.entities?.length || 0,
       entityNames: entityDetection?.entities?.map(e => e.name) || [],
+      entitySource: entityDetection?.source || 'batch_detection'
     },
     "Entity detection status for this scene"
   );

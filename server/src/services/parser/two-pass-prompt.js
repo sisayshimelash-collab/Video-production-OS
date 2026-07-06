@@ -25,6 +25,59 @@ const ABSTRACT_EMOTION_BLOCKLIST = new Set([
 ]);
 
 /**
+ * Blocklist of photography/camera style terms that should NEVER be in keywords or canonical_keyword.
+ * These are technical camera/lighting descriptors, not searchable subjects.
+ */
+const STYLE_TERM_BLOCKLIST = new Set([
+  'cinematic', 'slow motion', 'shallow depth of field', 'atmospheric',
+  'bokeh', 'depth of field', 'dof', '4k', '8k', 'uhd', 'hd',
+  'dramatic lighting', 'golden hour', 'blue hour', 'soft light', 'hard light',
+  'backlit', 'backlighting', 'silhouette', 'low angle', 'high angle',
+  'wide angle', 'telephoto', 'macro', 'closeup', 'extreme closeup',
+  'establishing shot', 'aerial shot', 'drone shot', 'pov', 'point of view',
+  'handheld', 'steadicam', 'tracking shot', 'dolly', 'crane shot',
+  'film grain', 'vintage grain', 'lens flare', 'vignette', 'color grade',
+  'cinematic color', 'moody', 'atmospheric lighting'
+]);
+
+/**
+ * Strips style terms from a keyword string.
+ * Returns cleaned keyword string with style terms removed.
+ */
+function stripStyleTerms(keywords) {
+  if (!keywords || typeof keywords !== 'string') return keywords;
+  
+  let cleaned = keywords.toLowerCase();
+  
+  // Remove each style term
+  for (const term of STYLE_TERM_BLOCKLIST) {
+    // Remove the term whether it's at the start, middle, or end
+    // Also handle comma-separated lists
+    const patterns = [
+      new RegExp(`^${term},\\s*`, 'gi'),  // At start with comma
+      new RegExp(`,\\s*${term},\\s*`, 'gi'),  // In middle with commas
+      new RegExp(`,\\s*${term}\\s*$`, 'gi'),  // At end with comma
+      new RegExp(`^${term}\\s*$`, 'gi'),  // Entire string
+      new RegExp(`\\b${term}\\b`, 'gi')  // As a word
+    ];
+    
+    for (const pattern of patterns) {
+      cleaned = cleaned.replace(pattern, ' ');
+    }
+  }
+  
+  // Clean up multiple spaces and commas
+  cleaned = cleaned
+    .replace(/,\s*,+/g, ',')  // Multiple commas
+    .replace(/^\s*,\s*/, '')  // Leading comma
+    .replace(/\s*,\s*$/, '')  // Trailing comma
+    .replace(/\s+/g, ' ')     // Multiple spaces
+    .trim();
+  
+  return cleaned;
+}
+
+/**
  * Validates that keywords don't contain blocklisted abstract/emotion words.
  * Returns { valid: boolean, blockedWords: string[] }
  */
@@ -99,13 +152,15 @@ You MUST return a JSON object with this exact structure (no markdown, no code bl
     {
       "subject": "Recurring visual element (following user rules)",
       "aliases": ["alternative names"],
-      "canonical_keyword": "keyword phrase following user instructions",
+      "canonical_keyword": "keyword phrase following user instructions (NO style terms like 'cinematic', 'slow motion', 'atmospheric')",
       "explanation": "why this works with user requirements"
     }
   ],
   "scenes": [
     {
       "scene": 1,
+      "entity_reference": false,
+      "entity_name": null,
       "keywords_primary": "primary keywords following user rules",
       "keywords_fallback": "fallback keywords",
       "asset_type": "stock_photo_video",
@@ -114,8 +169,33 @@ You MUST return a JSON object with this exact structure (no markdown, no code bl
   ]
 }
 
+MANDATORY FIELDS FOR EVERY SCENE:
+- entity_reference (boolean): true if scene mentions Jeff Bezos, Kodak, Eiffel Tower, or any real notable person/place/organization
+- entity_name (string or null): the actual name if entity_reference is true, otherwise null
+- keywords_primary (string): generic visual terms, NEVER include real entity names OR style terms (no "cinematic", "slow motion", "atmospheric", "shallow depth of field")
+- keywords_fallback (string): broader fallback terms, NEVER include real entity names OR style terms
+
+CRITICAL: Do NOT add photography/camera style terms like "cinematic", "slow motion", "shallow depth of field", "atmospheric", "bokeh", "4k" to ANY keywords or canonical_keyword fields. User wants ONLY subject matter, not camera/style descriptors.
+
+EXAMPLES OF ENTITY DETECTION:
+- Scene: "Jeff Bezos quit his job" → entity_reference: true, entity_name: "Jeff Bezos", keywords_primary: "business entrepreneur"
+- Scene: "Kodak faced a problem" → entity_reference: true, entity_name: "Kodak", keywords_primary: "vintage camera company"
+- Scene: "A person made a choice" → entity_reference: false, entity_name: null, keywords_primary: "person contemplating decision"
+
+EXAMPLE OF CORRECT RECURRING SUBJECT (NO STYLE TERMS):
+{
+  "subject": "Calm Water Scenes",
+  "canonical_keyword": "still water, calm lake",  ← CORRECT: Just the subject
+  NOT: "cinematic, slow motion, atmospheric, still water"  ← WRONG: Has style terms!
+}
+
 CRITICAL REMINDERS:
 - Follow user instructions EXACTLY
+- ALWAYS include entity_reference and entity_name fields for EVERY scene
+- If scene mentions a real person/place/organization: entity_reference=true, entity_name="Name"
+- If no real entity: entity_reference=false, entity_name=null
+- NEVER put real entity names in keywords_primary or keywords_fallback
+- NEVER add style terms like "cinematic", "slow motion", "atmospheric", "shallow depth of field" to keywords or canonical_keyword fields
 - ${customPrompt.includes('NEVER') || customPrompt.includes('Never') ? 'Pay special attention to NEVER rules in user instructions' : ''}
 - ${customPrompt.includes('ONLY') || customPrompt.includes('Only') ? 'Pay special attention to ONLY rules in user instructions' : ''}
 - ${customPrompt.includes('BAN') || customPrompt.includes('forbidden') ? 'Strictly enforce all ban lists and forbidden elements' : ''}
@@ -184,8 +264,10 @@ ${sceneList}
       "scene_number": 1,
       "asset_type": "stock_photo_video" or "primitive",
       "primitive_hint": "stat_card" | "quote_card" | "chart" | "timeline" | null,
-      "keywords_primary": "PRIMARY searchable keywords (3-5 words, concrete, NO abstract emotions)",
-      "keywords_fallback": "BROADER/SAFER fallback keywords if primary finds nothing (2-3 words, more generic)",
+      "entity_reference": false,
+      "entity_name": null,
+      "keywords_primary": "PRIMARY searchable keywords (3-5 words, concrete, NO abstract emotions, NO real entity names)",
+      "keywords_fallback": "BROADER/SAFER fallback keywords if primary finds nothing (2-3 words, more generic, NO real entity names)",
       "visual_notes": "Brief explanation of why these keywords match the scene narration"
     }
   ]
@@ -243,16 +325,57 @@ Scene 12: "Messi celebrated with his teammates"
 ✅ keywords_primary: "soccer player celebrating team victory"
 ✅ keywords_fallback: "soccer celebration"
 
-**RULE 4: PRIMARY VS FALLBACK KEYWORDS**
+**RULE 4: ENTITY DETECTION (NEW - FOR WIKIMEDIA COMMONS)**
 
-- **keywords_primary**: Specific to the scene's action/setting/emotion (3-5 words)
+When a scene mentions a REAL, NOTABLE named entity (person, place, organization, landmark):
+- Set entity_reference: true
+- Set entity_name: "Exact Name" (e.g., "Jeff Bezos", "Kodak", "Eiffel Tower")
+- DO NOT put the entity name in keywords_primary or keywords_fallback
+- Instead, use GENERIC descriptive terms
+
+Examples:
+
+Scene: "Jeff Bezos founded Amazon in 1994"
+✅ entity_reference: true
+✅ entity_name: "Jeff Bezos"
+✅ keywords_primary: "business entrepreneur startup founder"
+✅ keywords_fallback: "executive office workspace"
+❌ keywords_primary: "jeff bezos office" ← Will fail on stock sites!
+
+Scene: "Kodak invented the digital camera but buried it"
+✅ entity_reference: true
+✅ entity_name: "Kodak"
+✅ keywords_primary: "vintage camera photography equipment"
+✅ keywords_fallback: "analog camera technology"
+❌ keywords_primary: "kodak camera" ← Company name should be in entity_name
+
+Scene: "The Eiffel Tower stood as a symbol of progress"
+✅ entity_reference: true
+✅ entity_name: "Eiffel Tower"
+✅ keywords_primary: "famous landmark iron structure"
+✅ keywords_fallback: "architectural monument"
+
+Scene: "A company grew rapidly in the tech sector" (NO specific entity named)
+✅ entity_reference: false
+✅ entity_name: null
+✅ keywords_primary: "modern office technology workspace"
+✅ keywords_fallback: "business growth"
+
+**WHY THIS MATTERS:**
+- entity_name triggers Wikimedia Commons search for REAL photos
+- keywords stay generic so stock sites (Pexels/Pixabay) can find fallback images
+- Prevents failed searches like "Jeff Bezos office" on sites without celebrity photos
+
+**RULE 5: PRIMARY VS FALLBACK KEYWORDS**
+
+- **keywords_primary**: Specific to the scene's action/setting/emotion (3-5 words, NO entity names)
   - Example: "scientist excited laboratory breakthrough discovery"
   
-- **keywords_fallback**: Broader, more generic, guaranteed to return SOME results (2-3 words)
+- **keywords_fallback**: Broader, more generic, guaranteed to return SOME results (2-3 words, NO entity names)
   - Example: "laboratory scientist"
   - Think: "If primary finds nothing, this MUST work"
 
-**RULE 5: ASSET_TYPE ROUTING**
+**RULE 6: ASSET_TYPE ROUTING**
 
 Use "stock_photo_video" for 95% of scenes:
 - Narrative scenes
@@ -279,11 +402,14 @@ Use "primitive" ONLY for:
 For EVERY scene, verify:
 1. ✓ keywords_primary contains 3-5 concrete, visual, photographable words
 2. ✓ keywords_primary contains NO words from the abstract/emotion blocklist
-3. ✓ keywords_primary matches what the NARRATION describes (not your interpretation)
-4. ✓ keywords_fallback is broader/safer and WILL return stock results
-5. ✓ If scene mentions a recurring subject, keywords use that subject's canonical_keyword
-6. ✓ asset_type is "stock_photo_video" unless scene explicitly has stats/quotes/data
-7. ✓ If asset_type is "primitive", primitive_hint is one of: stat_card, quote_card, chart, timeline
+3. ✓ keywords_primary contains NO real entity names (put those in entity_name instead)
+4. ✓ keywords_primary matches what the NARRATION describes (not your interpretation)
+5. ✓ keywords_fallback is broader/safer and WILL return stock results
+6. ✓ keywords_fallback contains NO real entity names
+7. ✓ If scene mentions a real notable entity, entity_reference=true and entity_name="Name"
+8. ✓ If scene mentions a recurring subject, keywords use that subject's canonical_keyword
+9. ✓ asset_type is "stock_photo_video" unless scene explicitly has stats/quotes/data
+10. ✓ If asset_type is "primitive", primitive_hint is one of: stat_card, quote_card, chart, timeline
 
 ═══════════════════════════════════════════════════════════════
 📤 RESPONSE FORMAT
@@ -300,5 +426,7 @@ The "scenes" array MUST have exactly ${scenes.length} entries, one per line in t
 module.exports = {
   buildTwoPassPrompt,
   validateKeywords,
-  ABSTRACT_EMOTION_BLOCKLIST
+  stripStyleTerms,
+  ABSTRACT_EMOTION_BLOCKLIST,
+  STYLE_TERM_BLOCKLIST
 };
