@@ -48,6 +48,13 @@ router.post('/', async (req, res, next) => {
       musicVolume,
       musicFadeInSeconds,
       musicFadeOutSeconds,
+      visualMode,
+      characterDescription,
+      characterModel,
+      characterSeed,
+      characterStyle,
+      characterNegativePrompt,
+      consistencyStrength,
       initialPrompt, 
       notes 
     } = req.body;
@@ -99,6 +106,13 @@ router.post('/', async (req, res, next) => {
       musicVolume,
       musicFadeInSeconds,
       musicFadeOutSeconds,
+      visualMode: visualMode || 'stock',
+      characterDescription: characterDescription?.trim() || null,
+      characterModel: characterModel || 'flux',
+      characterSeed: characterSeed || null,
+      characterStyle: characterStyle?.trim() || null,
+      characterNegativePrompt: characterNegativePrompt?.trim() || null,
+      consistencyStrength: consistencyStrength || 'high',
       initialPrompt: initialPrompt.trim(),
       notes: notes?.trim() || 'Initial version'
     });
@@ -128,7 +142,14 @@ router.put('/:id', async (req, res, next) => {
       defaultMusicId,
       musicVolume,
       musicFadeInSeconds,
-      musicFadeOutSeconds
+      musicFadeOutSeconds,
+      visualMode,
+      characterDescription,
+      characterModel,
+      characterSeed,
+      characterStyle,
+      characterNegativePrompt,
+      consistencyStrength
     } = req.body;
 
     // Check if niche exists
@@ -161,7 +182,14 @@ router.put('/:id', async (req, res, next) => {
       defaultMusicId,
       musicVolume,
       musicFadeInSeconds,
-      musicFadeOutSeconds
+      musicFadeOutSeconds,
+      visualMode: visualMode || 'stock',
+      characterDescription: characterDescription?.trim() || null,
+      characterModel: characterModel || 'flux',
+      characterSeed: characterSeed || null,
+      characterStyle: characterStyle?.trim() || null,
+      characterNegativePrompt: characterNegativePrompt?.trim() || null,
+      consistencyStrength: consistencyStrength || 'high'
     });
 
     res.json(niche);

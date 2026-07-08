@@ -1,25 +1,37 @@
 import { useState, useEffect } from 'react';
-import api from '../../lib/api';
+import api, { fetchNiches } from '../../lib/api';
 
 export function VideoLibrary() {
   const [videos, setVideos] = useState([]);
+  const [niches, setNiches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [selectedNiche, setSelectedNiche] = useState(null); // null = "All Videos"
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [deleting, setDeleting] = useState(null);
 
   useEffect(() => {
+    loadNiches();
+  }, []);
+
+  useEffect(() => {
     loadVideos();
-  }, [page]);
+  }, [selectedNiche]);
+
+  async function loadNiches() {
+    try {
+      const nichesData = await fetchNiches();
+      setNiches(nichesData);
+    } catch (err) {
+      console.error('Failed to load niches:', err);
+    }
+  }
 
   async function loadVideos() {
     try {
       setLoading(true);
-      const response = await api.get(`/videos?page=${page}&limit=10`);
-      setVideos(response.data.videos);
-      setTotalPages(response.data.totalPages);
+      const response = await api.get('/videos');
+      setVideos(response.data.videos || []);
       setError(null);
     } catch (err) {
       setError(err.response?.data?.error || err.message);
@@ -36,7 +48,6 @@ export function VideoLibrary() {
     try {
       setDeleting(jobId);
       await api.delete(`/videos/${jobId}`);
-      // Reload current page
       await loadVideos();
     } catch (err) {
       alert('Failed to delete video: ' + (err.response?.data?.error || err.message));
@@ -58,10 +69,31 @@ export function VideoLibrary() {
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
   }
 
+  // Get niche name from ID
+  function getNicheName(nicheId) {
+    const niche = niches.find(n => n.id === nicheId);
+    return niche ? `${niche.icon} ${niche.name}` : 'Custom';
+  }
+
+  // Filter videos by selected niche
+  const filteredVideos = selectedNiche === null 
+    ? videos 
+    : videos.filter(v => v.nicheId === selectedNiche);
+
+  // Group videos by niche for the overview
+  const videosByNiche = videos.reduce((acc, video) => {
+    const nicheId = video.nicheId || 'custom';
+    if (!acc[nicheId]) {
+      acc[nicheId] = [];
+    }
+    acc[nicheId].push(video);
+    return acc;
+  }, {});
+
   if (loading && videos.length === 0) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="text-sm text-zinc-400">Loading videos...</div>
+        <div className="text-sm text-slate-400">Loading library...</div>
       </div>
     );
   }
@@ -78,114 +110,227 @@ export function VideoLibrary() {
     return (
       <div className="flex items-center justify-center py-20">
         <div className="text-center space-y-2">
-          <div className="text-sm text-zinc-400">No videos yet</div>
-          <div className="text-xs text-zinc-300">Generated videos will appear here</div>
+          <div className="text-2xl">📚</div>
+          <div className="text-sm text-slate-600 font-medium">No videos yet</div>
+          <div className="text-xs text-slate-400">Generated videos will appear here</div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {/* Video Grid */}
-      <div className="grid gap-4">
-        {videos.map((video) => (
-          <div
-            key={video.jobId}
-            className="bg-white border border-zinc-100 rounded-xl p-5 space-y-3"
-          >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-medium text-zinc-900 truncate">
-                  {video.title}
-                </h3>
-                <div className="flex items-center gap-2 mt-1 text-xs text-zinc-400">
-                  <span className="px-2 py-0.5 bg-zinc-50 rounded text-zinc-600">
-                    {video.videoMode || 'documentary'}
-                  </span>
-                  <span>•</span>
-                  <span>{formatFileSize(video.fileSize)}</span>
-                  <span>•</span>
-                  <span>{formatDate(video.createdAt)}</span>
-                </div>
-              </div>
+  // Show niche selection view
+  if (selectedNiche === null) {
+    return (
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Video Library</h2>
+            <p className="text-sm text-slate-500 mt-1">{videos.length} video{videos.length !== 1 ? 's' : ''} organized by niche</p>
+          </div>
+        </div>
 
-              {/* Actions */}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setSelectedVideo(video)}
-                  className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg transition-colors"
-                >
-                  Preview
-                </button>
-                <a
-                  href={`http://localhost:3001${video.downloadUrl}`}
-                  download
-                  className="px-3 py-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
-                >
-                  Download
-                </a>
-                <button
-                  onClick={() => handleDelete(video.jobId)}
-                  disabled={deleting === video.jobId}
-                  className="px-3 py-1.5 text-xs font-medium text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
-                >
-                  {deleting === video.jobId ? 'Deleting...' : 'Delete'}
-                </button>
+        {/* All Videos Card */}
+        <button
+          onClick={() => setSelectedNiche('all')}
+          className="w-full glass border border-white/50 rounded-2xl p-6 sm:p-8 hover:shadow-xl transition-all duration-300 hover:scale-[1.02] text-left group"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-slate-500 to-slate-600 flex items-center justify-center text-3xl shadow-lg group-hover:scale-110 transition-transform">
+                📚
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                  All Videos
+                </h3>
+                <p className="text-sm text-slate-500 mt-1">
+                  {videos.length} video{videos.length !== 1 ? 's' : ''} across all niches
+                </p>
               </div>
             </div>
+            <svg className="w-6 h-6 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
           </div>
-        ))}
+        </button>
+
+        {/* Niche Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {niches.map((niche) => {
+            const nicheVideos = videosByNiche[niche.id] || [];
+            if (nicheVideos.length === 0) return null;
+
+            return (
+              <button
+                key={niche.id}
+                onClick={() => setSelectedNiche(niche.id)}
+                className="glass border border-white/50 rounded-xl p-6 hover:shadow-xl transition-all duration-300 hover:scale-[1.02] text-left group"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center text-2xl shadow-lg group-hover:scale-110 transition-transform">
+                      {niche.icon}
+                    </div>
+                    <div className="flex-1">
+                      <h3 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                        {niche.name}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {nicheVideos.length} video{nicheVideos.length !== 1 ? 's' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <svg className="w-5 h-5 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                  </svg>
+                </div>
+              </button>
+            );
+          })}
+
+          {/* Custom Videos (no niche) */}
+          {videosByNiche['custom'] && videosByNiche['custom'].length > 0 && (
+            <button
+              onClick={() => setSelectedNiche('custom')}
+              className="glass border border-white/50 rounded-xl p-6 hover:shadow-xl transition-all duration-300 hover:scale-[1.02] text-left group"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-gray-500 to-gray-600 flex items-center justify-center text-2xl shadow-lg group-hover:scale-110 transition-transform">
+                    ✏️
+                  </div>
+                  <div className="flex-1">
+                    <h3 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+                      Custom Videos
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {videosByNiche['custom'].length} video{videosByNiche['custom'].length !== 1 ? 's' : ''}
+                    </p>
+                  </div>
+                </div>
+                <svg className="w-5 h-5 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-1 transition-all flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </div>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Show filtered videos view
+  return (
+    <div className="space-y-6">
+      {/* Back Button & Header */}
+      <div className="flex items-center gap-4">
+        <button
+          onClick={() => setSelectedNiche(null)}
+          className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 bg-white/80 backdrop-blur-sm hover:bg-white border border-slate-200/50 rounded-xl transition-all duration-200 hover:shadow-lg"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+          </svg>
+          Back to Niches
+        </button>
+        <div className="flex-1">
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+            {selectedNiche === 'all' ? '📚 All Videos' : 
+             selectedNiche === 'custom' ? '✏️ Custom Videos' : 
+             getNicheName(selectedNiche)}
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">
+            {filteredVideos.length} video{filteredVideos.length !== 1 ? 's' : ''}
+          </p>
+        </div>
       </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2 pt-4">
-          <button
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-            disabled={page === 1}
-            className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            Previous
-          </button>
-          <span className="text-xs text-zinc-400">
-            Page {page} of {totalPages}
-          </span>
-          <button
-            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            disabled={page === totalPages}
-            className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            Next
-          </button>
+      {/* Video Grid */}
+      {filteredVideos.length === 0 ? (
+        <div className="flex items-center justify-center py-20">
+          <div className="text-center space-y-2">
+            <div className="text-2xl">🎬</div>
+            <div className="text-sm text-slate-600 font-medium">No videos in this niche</div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4">
+          {filteredVideos.map((video) => (
+            <div
+              key={video.jobId}
+              className="glass border border-white/50 rounded-xl p-5 hover:shadow-lg transition-all duration-200 space-y-3"
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-sm font-semibold text-slate-900 truncate">
+                    {video.title}
+                  </h3>
+                  <div className="flex items-center gap-2 mt-2 text-xs text-slate-500 flex-wrap">
+                    <span className="px-2 py-0.5 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200/50 rounded-full text-indigo-700 font-medium">
+                      {video.videoMode || 'documentary'}
+                    </span>
+                    <span>•</span>
+                    <span>{formatFileSize(video.fileSize)}</span>
+                    <span>•</span>
+                    <span>{formatDate(video.createdAt)}</span>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    onClick={() => setSelectedVideo(video)}
+                    className="px-3 py-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors"
+                  >
+                    Preview
+                  </button>
+                  <a
+                    href={`http://localhost:3001${video.downloadUrl}`}
+                    download
+                    className="px-3 py-1.5 text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                  >
+                    Download
+                  </a>
+                  <button
+                    onClick={() => handleDelete(video.jobId)}
+                    disabled={deleting === video.jobId}
+                    className="px-3 py-1.5 text-xs font-medium text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {deleting === video.jobId ? '...' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
       {/* Video Preview Modal */}
       {selectedVideo && (
         <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50"
           onClick={() => setSelectedVideo(null)}
         >
           <div
-            className="bg-white rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto"
+            className="glass border border-white/50 rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-6 space-y-4">
               {/* Header */}
               <div className="flex items-start justify-between">
                 <div>
-                  <h2 className="text-lg font-semibold text-zinc-900">
+                  <h2 className="text-lg font-bold text-slate-900">
                     {selectedVideo.title}
                   </h2>
-                  <div className="text-sm text-zinc-400 mt-1">
+                  <div className="text-sm text-slate-500 mt-1">
                     {selectedVideo.videoMode} • {formatFileSize(selectedVideo.fileSize)}
                   </div>
                 </div>
                 <button
                   onClick={() => setSelectedVideo(null)}
-                  className="text-zinc-400 hover:text-zinc-600"
+                  className="text-slate-400 hover:text-slate-600 transition-colors"
                 >
                   <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -194,7 +339,7 @@ export function VideoLibrary() {
               </div>
 
               {/* Video Player */}
-              <div className="aspect-video bg-black rounded-lg overflow-hidden">
+              <div className="aspect-video bg-black rounded-xl overflow-hidden shadow-2xl">
                 <video
                   controls
                   autoPlay
@@ -210,7 +355,7 @@ export function VideoLibrary() {
                 <a
                   href={`http://localhost:3001${selectedVideo.downloadUrl}`}
                   download
-                  className="flex-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg text-center transition-colors"
+                  className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-500 to-purple-500 hover:shadow-lg hover:shadow-indigo-500/50 rounded-xl text-center transition-all duration-200"
                 >
                   Download Video
                 </a>
@@ -219,7 +364,7 @@ export function VideoLibrary() {
                     setSelectedVideo(null);
                     handleDelete(selectedVideo.jobId);
                   }}
-                  className="px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                  className="px-4 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 rounded-xl transition-colors"
                 >
                   Delete
                 </button>

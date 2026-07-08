@@ -1,7 +1,7 @@
 {
-  "name": "vpos-server",
-  "version": "0.1.0",
-  "description": "Video Production OS — Express backend",
+  "name": "visay-server",
+  "version": "1.0.0",
+  "description": "Visay - AI-powered video generation backend",
   "main": "server.js",
   "scripts": {
     "dev": "nodemon --ignore storage --ignore storage/**/* server.js",

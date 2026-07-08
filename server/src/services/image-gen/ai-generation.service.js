@@ -18,6 +18,8 @@
 const path = require('path');
 const fs = require('fs');
 const pollinations = require('./pollinations.provider');
+const cloudflareImage = require('./cloudflare-image.provider'); // Cloudflare Workers AI (100k/day FREE)
+const { buildDetailedScenePrompt } = require('./scene-prompt-builder'); // NEW: Detailed prompt builder
 
 // Character reference cache directory
 const CHARACTER_CACHE_DIR = path.join(__dirname, '../../../storage/character-refs');
@@ -54,21 +56,65 @@ async function ensureCharacterReference(job) {
   console.log(`[ai-generation] 🎨 Generating character reference for job ${job.id}...`);
   console.log(`[ai-generation]    Description: ${job.characterDescription.slice(0, 100)}...`);
   console.log(`[ai-generation]    Seed: ${seed}`);
+  console.log(`[ai-generation]    Model: ${job.characterModel || 'cloudflare'}`);
 
   // Generate character reference image
   const characterImagePath = path.join(CHARACTER_CACHE_DIR, `${job.id}_character.png`);
   
-  const savedPath = await pollinations.generateAndSaveImage(
-    job.characterDescription,
-    characterImagePath,
-    {
-      model: job.characterModel || 'flux',
-      width: 1024,
-      height: 1024,
-      seed: seed,
-      nologo: true,
+  let savedPath = null;
+
+  // Choose provider based on model
+  const model = job.characterModel || 'cloudflare';
+  
+  // Get resolution for character reference (use square for character refs)
+  const charRefSize = 1024;
+  
+  if (model.startsWith('cloudflare') || model === 'stable-diffusion') {
+    // Use Cloudflare Workers AI (100k/day FREE)
+    try {
+      console.log('[ai-generation] Using Cloudflare Workers AI for character reference');
+      
+      savedPath = await cloudflareImage.generateAndSaveImage(
+        job.characterDescription,
+        characterImagePath,
+        {
+          seed: seed,
+          width: charRefSize,
+          height: charRefSize,
+          num_steps: 20,   // High quality for character reference
+          guidance: 7.5,
+          strength: 1.0
+        }
+      );
+    } catch (error) {
+      console.error(`[ai-generation] ⚠️  Cloudflare failed, falling back to Pollinations: ${error.message}`);
+      // Fallback to Pollinations
+      savedPath = await pollinations.generateAndSaveImage(
+        job.characterDescription,
+        characterImagePath,
+        {
+          model: 'flux',
+          width: charRefSize,
+          height: charRefSize,
+          seed: seed,
+          nologo: true,
+        }
+      );
     }
-  );
+  } else {
+    // Use Pollinations (original provider)
+    savedPath = await pollinations.generateAndSaveImage(
+      job.characterDescription,
+      characterImagePath,
+      {
+        model: job.characterModel || 'flux',
+        width: charRefSize,
+        height: charRefSize,
+        seed: seed,
+        nologo: true,
+      }
+    );
+  }
 
   if (!savedPath) {
     console.error(`[ai-generation] ❌ Character generation failed for job ${job.id}`);
@@ -92,29 +138,65 @@ async function ensureCharacterReference(job) {
 /**
  * Generates a single scene's image with character consistency.
  * 
- * @param {object} scene - Expects scene.imagePrompt OR scene.visualPrompt, scene.index
+ * CRITICAL FIX: For AI generation mode, we ALWAYS use scene-prompt-builder.js
+ * to create detailed environmental scene descriptions (50-150 words).
+ * We NEVER use short keywords for AI generation - those are for stock photo search only.
+ * 
+ * @param {object} scene - Expects scene.text, scene.index
  * @param {object} characterInfo - From ensureCharacterReference()
  * @param {object} job - For resolution and model settings
  * @returns {Promise<{type: string, path: string}|null>}
  */
 async function generateSceneAsset(scene, characterInfo, job) {
-  // Use imagePrompt if available (from Gemini image mode), otherwise fall back to visualPrompt
-  const scenePrompt = scene.imagePrompt || scene.visualPrompt || scene.text;
+  // ═══════════════════════════════════════════════════════════════
+  // CRITICAL FIX: ALWAYS use scene-prompt-builder for AI generation
+  // ═══════════════════════════════════════════════════════════════
+  // 
+  // Problem: Gemini outputs short keywords (3-5 words) for stock photo search,
+  // not detailed prompts (50-150 words) for AI image generation.
+  // 
+  // Solution: Bypass Gemini keywords entirely. Use scene-prompt-builder.js
+  // to generate detailed environmental prompts from scene text + character info.
+  // 
+  // This ensures:
+  // - Wide-angle environmental scenes (not zoomed portraits)
+  // - Character IN environment (not on grey studio background)
+  // - Detailed context (weather, lighting, setting, action)
+  
+  const scenePrompt = buildDetailedScenePrompt(scene.text, characterInfo, job);
   
   if (!scenePrompt) {
     console.error(`[ai-generation] ❌ Scene ${scene.index} has no prompt`);
     return null;
   }
+  
+  const wordCount = scenePrompt.split(' ').length;
+  console.log(`[ai-generation] 🎯 Using scene-prompt-builder (${wordCount} words)`);
+  
+  // Log first scene prompt for debugging
+  if (scene.index === 0) {
+    console.log(`[ai-generation] 📝 Sample scene prompt:\n${scenePrompt.slice(0, 300)}...`);
+  }
 
   const { width, height } = getResolutionForMode(job.videoMode);
-  const model = job.characterModel || job.assetModel || 'flux';
+  const model = job.characterModel || job.assetModel || 'cloudflare';
+
+  // ═══════════════════════════════════════════════════════════════
+  // TASK 2 FIX: Add explicit aspect ratio and resolution to prompts
+  // ═══════════════════════════════════════════════════════════════
+  // Add composition instructions directly to prompt to enforce framing
+  const aspectRatioHint = width > height 
+    ? 'widescreen 16:9 horizontal composition' 
+    : (width < height ? 'vertical 9:16 portrait' : 'square 1:1');
+  
+  const enhancedPrompt = `${scenePrompt}, ${aspectRatioHint}, full environment visible, subject small in wide frame`;
 
   // Build full prompt with character consistency
-  const fullPrompt = buildConsistentPrompt(scenePrompt, characterInfo, job);
+  const fullPrompt = buildConsistentPrompt(enhancedPrompt, characterInfo, job);
 
   console.log(`[ai-generation] 🎬 Generating scene ${scene.index}/${job.scenes?.length || '?'}...`);
-  console.log(`[ai-generation]    Model: ${model}, Resolution: ${width}x${height}`);
-  console.log(`[ai-generation]    Prompt: ${fullPrompt.slice(0, 100)}...`);
+  console.log(`[ai-generation]    Model: ${model}`);
+  console.log(`[ai-generation]    Prompt: ${fullPrompt.slice(0, 150)}...`);
 
   const assetDir = path.join(__dirname, `../../../storage/jobs/${job.id}/assets`);
   if (!fs.existsSync(assetDir)) {
@@ -123,17 +205,55 @@ async function generateSceneAsset(scene, characterInfo, job) {
 
   const outputPath = path.join(assetDir, `scene_${String(scene.index).padStart(3, '0')}_ai.png`);
 
-  const savedPath = await pollinations.generateAndSaveImage(
-    fullPrompt,
-    outputPath,
-    {
-      model,
-      width,
-      height,
-      seed: characterInfo.seed, // CRITICAL: Same seed for character consistency
-      nologo: true,
+  let savedPath = null;
+
+  // Choose provider based on model
+  if (model.startsWith('cloudflare') || model === 'stable-diffusion') {
+    // Use Cloudflare Workers AI for scene
+    try {
+      console.log('[ai-generation] Using Cloudflare Workers AI for scene generation');
+      
+      savedPath = await cloudflareImage.generateAndSaveImage(
+        fullPrompt,
+        outputPath,
+        {
+          seed: characterInfo.seed,
+          width: width,    // Pass exact target width
+          height: height,  // Pass exact target height
+          num_steps: 20,   // Higher quality
+          guidance: 7.5,   // Strict prompt adherence
+          strength: 1.0    // Full render
+        }
+      );
+    } catch (error) {
+      console.error(`[ai-generation] ⚠️  Cloudflare failed for scene ${scene.index}, falling back to Pollinations: ${error.message}`);
+      // Fallback to Pollinations
+      savedPath = await pollinations.generateAndSaveImage(
+        fullPrompt,
+        outputPath,
+        {
+          model: 'flux',
+          width,
+          height,
+          seed: characterInfo.seed,
+          nologo: true,
+        }
+      );
     }
-  );
+  } else {
+    // Use Pollinations (original provider)
+    savedPath = await pollinations.generateAndSaveImage(
+      fullPrompt,
+      outputPath,
+      {
+        model,
+        width,
+        height,
+        seed: characterInfo.seed,
+        nologo: true,
+      }
+    );
+  }
 
   if (!savedPath) {
     console.error(`[ai-generation] ❌ Scene ${scene.index} generation failed`);
@@ -152,9 +272,9 @@ async function generateSceneAsset(scene, characterInfo, job) {
  * Builds a prompt that maintains character consistency across scenes.
  * Combines character description with scene-specific details.
  * 
- * PHASE 2: Enhanced with style keywords and negative prompts
+ * ENHANCED: Now handles detailed prompts from scene-prompt-builder.js
  * 
- * @param {string} scenePrompt - Scene-specific prompt from Gemini
+ * @param {string} scenePrompt - Scene-specific prompt (can be detailed or keywords)
  * @param {object} characterInfo - Character reference info
  * @param {object} job - Job context with consistency settings
  * @returns {string} - Full prompt for image generation
@@ -162,33 +282,57 @@ async function generateSceneAsset(scene, characterInfo, job) {
 function buildConsistentPrompt(scenePrompt, characterInfo, job) {
   const parts = [];
   
-  // 1. Character description (core identity)
-  if (characterInfo.description) {
-    parts.push(characterInfo.description);
+  // Check if scenePrompt is already a detailed prompt (contains framing/environment)
+  const isDetailedPrompt = scenePrompt && (
+    scenePrompt.split(' ').length > 40 || 
+    scenePrompt.includes('wide') || 
+    scenePrompt.includes('establishing') ||
+    scenePrompt.includes('full body visible')
+  );
+  
+  if (isDetailedPrompt) {
+    // Detailed prompt from scene-prompt-builder.js or custom Gemini response
+    // Already includes character + scene + environment + framing
+    parts.push(scenePrompt);
+    
+    // Add consistency reinforcement
+    const strength = job.consistencyStrength || 'high';
+    if (strength === 'high' || strength === 'maximum') {
+      parts.push('same character throughout, consistent appearance');
+    }
+    
+  } else {
+    // Short keywords - build from scratch (legacy path)
+    // 1. Character description (core identity)
+    if (characterInfo.description) {
+      parts.push(characterInfo.description);
+    }
+    
+    // 2. Scene-specific action/setting
+    if (scenePrompt) {
+      parts.push(scenePrompt);
+    }
+    
+    // 3. Add style keywords for consistency
+    if (job.characterStyle) {
+      parts.push(job.characterStyle);
+    }
+    
+    // 4. Add consistency strength modifiers
+    const strength = job.consistencyStrength || 'high';
+    const strengthModifiers = {
+      'low': '',
+      'medium': 'consistent character design',
+      'high': 'consistent character design, same character, exact same appearance',
+      'maximum': 'consistent character design, same character, exact same appearance, identical character, character reference sheet style, model sheet',
+    };
+    
+    if (strengthModifiers[strength]) {
+      parts.push(strengthModifiers[strength]);
+    }
   }
   
-  // 2. Scene-specific action/setting
-  parts.push(scenePrompt);
-  
-  // 3. PHASE 2: Add style keywords for consistency
-  if (job.characterStyle) {
-    parts.push(job.characterStyle);
-  }
-  
-  // 4. PHASE 2: Add consistency strength modifiers
-  const strength = job.consistencyStrength || 'high';
-  const strengthModifiers = {
-    'low': '',  // No extra modifiers
-    'medium': 'consistent character design',
-    'high': 'consistent character design, same character, exact same appearance',
-    'maximum': 'consistent character design, same character, exact same appearance, identical character, character reference sheet style, model sheet',
-  };
-  
-  if (strengthModifiers[strength]) {
-    parts.push(strengthModifiers[strength]);
-  }
-  
-  // 5. PHASE 2: Add negative prompt hints (Pollinations doesn't have negative prompts yet, but include in main prompt)
+  // Always add negative prompt hints if present
   if (job.characterNegativePrompt) {
     parts.push(`NOT: ${job.characterNegativePrompt}`);
   }

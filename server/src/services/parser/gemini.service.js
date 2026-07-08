@@ -1012,6 +1012,12 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
     ? (raw.entity_name || raw.entityName).trim() 
     : null;
   
+  // NEW: Extract AI image generation prompt if present (for ai_generated visual mode)
+  // Custom prompts can output image_prompt field for detailed scene descriptions
+  const imagePrompt = typeof (raw?.image_prompt || raw?.imagePrompt) === "string"
+    ? (raw.image_prompt || raw.imagePrompt).trim()
+    : null;
+  
   return {
     visualPrimitive: primitive,
     emotionalPeak: false, // Two-pass doesn't use emotionalPeak yet
@@ -1023,10 +1029,11 @@ function validateTwoPassContract(raw, scene, recurringSubjects, log) {
     },
     entityReference,  // NEW: Pass through to scene
     entityName,       // NEW: Pass through to scene
+    imagePrompt,      // NEW: AI image generation prompt (if present)
     twoPassMetadata: {
       recurringSubjects: recurringSubjectNames,
       keywordValidation: validation,
-      visualNotes: raw?.visual_notes || ""
+      visualNotes: raw?.visual_notes || raw?.visual_consistency_notes || ""
     }
   };
 }
@@ -1218,6 +1225,7 @@ async function enrichScenesWithGeminiTwoPass(fullScript, scenes, apiKey, log, na
         return { 
           ...scene, 
           visualContract: upgraded || contract,
+          imagePrompt: contract.imagePrompt || null, // NEW: Extract image prompt for AI generation
           twoPassSummary: i === 0 ? summary : undefined // Attach summary to first scene only
         };
       } catch (err) {

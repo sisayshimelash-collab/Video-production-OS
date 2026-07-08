@@ -50,8 +50,23 @@ const OUTPUT_HEIGHT = 1080;
 const OUTPUT_FPS = 30;
 
 function buildScaleFilter(width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fillVertical = false) {
-  // For vertical videos (9:16), use blur background to avoid black bars
-  // For horizontal videos (16:9), use smart crop to fill frame
+  // ═══════════════════════════════════════════════════════════════
+  // TASK 3 FIX: Use non-destructive padding instead of aggressive crop
+  // ═══════════════════════════════════════════════════════════════
+  // 
+  // OLD BEHAVIOR: 
+  // - scale with force_original_aspect_ratio=increase (zooms IN to fill)
+  // - crop to canvas (cuts off edges)
+  // - Result: Character zoomed in, environment cut off
+  // 
+  // NEW BEHAVIOR:
+  // - scale with force_original_aspect_ratio=decrease (fits entire image)
+  // - pad to canvas (adds black bars if needed)
+  // - Result: Full image visible, no cropping
+  // 
+  // For AI-generated images, this ensures the full scene is visible
+  // including environment, horizons, and background details.
+  
   const aspectRatio = width / height;
   
   if (fillVertical && aspectRatio < 1) {
@@ -66,23 +81,14 @@ function buildScaleFilter(width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fillVert
         `[blurred][sharp]overlay=(W-w)/2:(H-h)/2:format=auto`
       )
     };
-  } else if (aspectRatio >= 1.5) {
-    // Horizontal video (16:9, 21:9): Smart crop to fill frame
-    // Zoom and crop to eliminate black bars
-    return {
-      isComplex: false,
-      filter: (
-        `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-        `crop=${width}:${height}`
-      )
-    };
   } else {
-    // Square or near-square: Fit with minimal padding
+    // Horizontal video (16:9) or square: FIT image with padding (no cropping)
+    // Use decrease to fit entire image, then pad with black bars if needed
     return {
       isComplex: false,
       filter: (
         `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`
+        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`
       )
     };
   }

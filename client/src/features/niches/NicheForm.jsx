@@ -57,7 +57,7 @@ export function NicheForm({ niche, onSave, onCancel }) {
   // AI Generation Configuration (Phase 2)
   const [visualMode, setVisualMode] = useState(niche?.visualMode || 'stock')
   const [characterDescription, setCharacterDescription] = useState(niche?.characterDescription || '')
-  const [characterModel, setCharacterModel] = useState(niche?.characterModel || 'flux')
+  const [characterModel, setCharacterModel] = useState(niche?.characterModel || 'cloudflare')  // Default to Cloudflare
   const [characterSeed, setCharacterSeed] = useState(niche?.characterSeed || '')
   const [characterStyle, setCharacterStyle] = useState(niche?.characterStyle || '')
   const [characterNegativePrompt, setCharacterNegativePrompt] = useState(niche?.characterNegativePrompt || '')
@@ -462,12 +462,23 @@ export function NicheForm({ niche, onSave, onCancel }) {
                     onChange={(e) => setCharacterModel(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
                   >
-                    <option value="flux">Flux (Balanced - Best for most cases)</option>
-                    <option value="flux-realism">Flux Realism (Photorealistic)</option>
-                    <option value="flux-anime">Flux Anime (Anime/Manga style)</option>
-                    <option value="flux-3d">Flux 3D (3D rendered look)</option>
-                    <option value="turbo">Turbo (Fastest, lower quality)</option>
+                    <optgroup label="⭐ Cloudflare Workers AI (FREE - 100k/day)">
+                      <option value="cloudflare">Stable Diffusion XL (Recommended - FREE)</option>
+                      <option value="stable-diffusion">Stable Diffusion (Alternative)</option>
+                    </optgroup>
+                    <optgroup label="🆓 Pollinations.ai (FREE - Unlimited)">
+                      <option value="flux">Flux (Balanced)</option>
+                      <option value="flux-realism">Flux Realism (Photorealistic)</option>
+                      <option value="flux-anime">Flux Anime (Anime/Manga style)</option>
+                      <option value="flux-3d">Flux 3D (3D rendered look)</option>
+                      <option value="turbo">Turbo (Fastest, lower quality)</option>
+                    </optgroup>
                   </select>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    {(characterModel === 'cloudflare' || characterModel === 'stable-diffusion')
+                      ? '✅ FREE (100,000 images/day) - High quality Stable Diffusion XL'
+                      : 'FREE unlimited - Basic quality, good for testing'}
+                  </p>
                 </div>
 
                 {/* Character Seed */}

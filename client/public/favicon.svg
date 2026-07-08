@@ -1,0 +1,39 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Gradient Definitions -->
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:rgb(99,102,241);stop-opacity:1" />
+      <stop offset="50%" style="stop-color:rgb(168,85,247);stop-opacity:1" />
+      <stop offset="100%" style="stop-color:rgb(236,72,153);stop-opacity:1" />
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  
+  <!-- Background Circle -->
+  <circle cx="64" cy="64" r="60" fill="url(#grad1)" filter="url(#glow)"/>
+  
+  <!-- Video Camera Icon -->
+  <g transform="translate(64,64)">
+    <!-- Camera body -->
+    <rect x="-28" y="-16" width="40" height="32" rx="4" fill="white" opacity="0.95"/>
+    
+    <!-- Lens -->
+    <circle cx="-8" cy="0" r="10" fill="white" opacity="0.3"/>
+    <circle cx="-8" cy="0" r="6" fill="white" opacity="0.5"/>
+    
+    <!-- Recording indicator -->
+    <circle cx="8" cy="-8" r="3" fill="#EF4444"/>
+    
+    <!-- Viewfinder -->
+    <path d="M 12 -12 L 24 -20 L 24 20 L 12 12 Z" fill="white" opacity="0.9"/>
+    
+    <!-- Play button overlay -->
+    <path d="M -12 -8 L -12 8 L 4 0 Z" fill="url(#grad1)" opacity="0.3"/>
+  </g>
+</svg>

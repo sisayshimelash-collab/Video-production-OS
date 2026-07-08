@@ -344,7 +344,19 @@ async function runPipeline(jobId) {
       let completedCount = 0;
       for (const scene of scenesWithAudio) {
         const asset = await aiGeneration.generateSceneAsset(scene, characterInfo, initialJob);
-        scene.asset = asset;
+        
+        // Convert AI asset format to renderer-expected format
+        // Renderer expects scene.assets = [{ type, localPath }]
+        if (asset && asset.path) {
+          scene.assets = [{
+            type: asset.type || 'image',
+            localPath: asset.path,
+            source: 'ai_generated',
+          }];
+        } else {
+          log.warn({ sceneIndex: scene.index }, 'AI generation returned no asset for scene');
+          scene.assets = []; // Will trigger black frame fallback in renderer
+        }
         
         completedCount++;
         jobManager.updateProgress(jobId, {

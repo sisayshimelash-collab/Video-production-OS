@@ -88,6 +88,8 @@ router.get('/', async (req, res, next) => {
           jobId: job.id,
           title: job.title || job.script?.substring(0, 50) + '...' || 'Untitled Video',
           videoMode: job.videoMode || 'documentary',
+          nicheId: job.nicheId || null, // ← ADD THIS: Include nicheId from job state
+          nicheName: job.nicheName || null, // ← ADD THIS: Include niche name
           createdAt: job.createdAt || stats.birthtime,
           fileSize: stats.size,
           videoUrl: `/api/videos/${job.id}/stream`,
