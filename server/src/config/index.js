@@ -134,6 +134,21 @@ const config = {
   logging: {
     level: logLevel,
   },
+
+  // MySQL database configuration (for authentication)
+  mysql: {
+    host: optionalEnv("MYSQL_HOST", "localhost"),
+    user: optionalEnv("MYSQL_USER", "root"),
+    password: optionalEnv("MYSQL_PASSWORD", ""),
+    database: optionalEnv("MYSQL_DATABASE", "visay_db"),
+  },
+
+  // JWT configuration
+  jwt: {
+    secret: optionalEnv("JWT_SECRET", "your-secret-key-change-in-production"),
+    expiresIn: optionalEnv("JWT_EXPIRES_IN", "15m"),
+    refreshExpiresIn: optionalEnv("JWT_REFRESH_EXPIRES_IN", "7d"),
+  },
 };
 
 module.exports = config;

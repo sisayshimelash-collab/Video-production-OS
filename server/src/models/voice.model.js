@@ -3,9 +3,10 @@
 const { pool } = require('../db/connection');
 
 /**
- * Get all active custom voices
+ * Get all active custom voices for a user
+ * @param {number} userId - User ID
  */
-async function getAllVoices() {
+async function getAllVoices(userId) {
   const [voices] = await pool.query(`
     SELECT 
       id,
@@ -17,17 +18,19 @@ async function getAllVoices() {
       created_at as createdAt,
       updated_at as updatedAt
     FROM custom_voices
-    WHERE is_active = TRUE
+    WHERE is_active = TRUE AND user_id = ?
     ORDER BY name ASC
-  `);
+  `, [userId]);
 
   return voices;
 }
 
 /**
  * Get single voice by ID
+ * @param {number} id - Voice ID
+ * @param {number} userId - User ID for ownership verification
  */
-async function getVoiceById(id) {
+async function getVoiceById(id, userId) {
   const [voices] = await pool.query(`
     SELECT 
       id,
@@ -39,8 +42,8 @@ async function getVoiceById(id) {
       created_at as createdAt,
       updated_at as updatedAt
     FROM custom_voices
-    WHERE id = ?
-  `, [id]);
+    WHERE id = ? AND user_id = ?
+  `, [id, userId]);
 
   return voices[0] || null;
 }
@@ -68,14 +71,15 @@ async function getVoiceByVoiceId(voiceId) {
 
 /**
  * Create new custom voice
+ * @param {number} userId - User ID who owns this voice
  */
-async function createVoice({ name, voiceId, provider, description }) {
+async function createVoice({ userId, name, voiceId, provider, description }) {
   const [result] = await pool.query(
-    'INSERT INTO custom_voices (name, voice_id, provider, description) VALUES (?, ?, ?, ?)',
-    [name, voiceId, provider || 'fish-audio', description || null]
+    'INSERT INTO custom_voices (user_id, name, voice_id, provider, description) VALUES (?, ?, ?, ?, ?)',
+    [userId, name, voiceId, provider || 'fish-audio', description || null]
   );
 
-  return await getVoiceById(result.insertId);
+  return await getVoiceById(result.insertId, userId);
 }
 
 /**

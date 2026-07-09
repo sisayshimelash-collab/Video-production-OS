@@ -3,9 +3,10 @@
 const { pool } = require('../db/connection');
 
 /**
- * Get all active music tracks
+ * Get all active music tracks for a user
+ * @param {number} userId - User ID
  */
-async function getAllMusic() {
+async function getAllMusic(userId) {
   const [music] = await pool.query(`
     SELECT 
       id,
@@ -24,9 +25,9 @@ async function getAllMusic() {
       created_at as createdAt,
       updated_at as updatedAt
     FROM music_library
-    WHERE is_active = TRUE
+    WHERE is_active = TRUE AND user_id = ?
     ORDER BY name ASC
-  `);
+  `, [userId]);
 
   // Tags are already parsed by mysql2 driver
   return music.map(track => ({
@@ -37,8 +38,10 @@ async function getAllMusic() {
 
 /**
  * Get single music track by ID
+ * @param {number} id - Music ID
+ * @param {number} userId - User ID for ownership verification
  */
-async function getMusicById(id) {
+async function getMusicById(id, userId) {
   const [music] = await pool.query(`
     SELECT 
       id,
@@ -57,7 +60,7 @@ async function getMusicById(id) {
       created_at as createdAt,
       updated_at as updatedAt
     FROM music_library
-    WHERE id = ?
+    WHERE id = ? AND user_id = ?
   `, [id]);
 
   if (music.length === 0) return null;
@@ -143,8 +146,10 @@ async function getMusicForNarrativeContext(narrativePhase, emotionalIntensity) {
 
 /**
  * Create new music track
+ * @param {number} userId - User ID who owns this music
  */
 async function createMusic({ 
+  userId,  // NEW: Required user_id
   name, 
   filePath, 
   durationSeconds, 
@@ -159,12 +164,12 @@ async function createMusic({
 }) {
   const [result] = await pool.query(
     `INSERT INTO music_library 
-    (name, file_path, duration_seconds, mood, energy_level, tempo_bpm, genre, is_loop_friendly, tags, license_type, attribution)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [name, filePath, durationSeconds, mood, energyLevel, tempoBpm, genre, isLoopFriendly, JSON.stringify(tags), licenseType, attribution]
+    (user_id, name, file_path, duration_seconds, mood, energy_level, tempo_bpm, genre, is_loop_friendly, tags, license_type, attribution)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [userId, name, filePath, durationSeconds, mood, energyLevel, tempoBpm, genre, isLoopFriendly, JSON.stringify(tags), licenseType, attribution]
   );
 
-  return await getMusicById(result.insertId);
+  return await getMusicById(result.insertId, userId);
 }
 
 /**

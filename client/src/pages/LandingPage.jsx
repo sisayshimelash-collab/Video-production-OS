@@ -24,7 +24,7 @@ export default function LandingPage() {
               </span>
             </div>
             <Link
-              to="/app"
+              to="/login"
               className="px-6 py-2.5 bg-gradient-to-r from-indigo-500 to-purple-500 text-white text-sm font-semibold rounded-xl hover:shadow-lg hover:shadow-indigo-500/50 transition-all duration-200 hover:scale-105"
             >
               Launch App
@@ -57,7 +57,7 @@ export default function LandingPage() {
           {/* CTA Buttons */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
             <Link
-              to="/app"
+              to="/register"
               className="group px-8 py-4 bg-gradient-to-r from-indigo-500 to-purple-500 text-white text-lg font-semibold rounded-xl shadow-lg shadow-indigo-500/50 hover:shadow-xl hover:shadow-indigo-500/60 transition-all duration-200 hover:scale-105 flex items-center gap-2"
             >
               Try It Now - Free
@@ -298,7 +298,7 @@ export default function LandingPage() {
             Join creators who are automating their video production with AI. No installation required, start creating in seconds.
           </p>
           <Link
-            to="/app"
+            to="/register"
             className="inline-flex items-center gap-3 px-10 py-5 bg-gradient-to-r from-indigo-500 to-purple-500 text-white text-lg font-semibold rounded-xl shadow-xl shadow-indigo-500/50 hover:shadow-2xl hover:shadow-indigo-500/60 transition-all duration-200 hover:scale-105"
           >
             Get Started Now - It's Free

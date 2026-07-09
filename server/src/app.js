@@ -15,6 +15,7 @@ const contentRoutes = require('./api/routes/content.routes');
 const musicRoutes = require('./api/routes/music.routes');
 const voicePoolRoutes = require('./api/routes/voice-pool.routes');
 const musicPoolRoutes = require('./api/routes/music-pool.routes');
+const authRoutes = require('./api/routes/auth.routes');
 
 const app = express();
 
@@ -51,6 +52,7 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+app.use('/api/auth', authRoutes);
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/videos', videosRoutes);
 app.use('/api/assets', assetsRoutes);

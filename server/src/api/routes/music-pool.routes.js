@@ -1,7 +1,11 @@
 const express = require('express');
 const router = express.Router();
+const { requireAuth } = require('../middleware/auth.middleware');
 const musicPoolModel = require('../../models/music-pool.model');
 const logger = require('../../lib/logger');
+
+// Protect all music-pool routes with authentication
+router.use(requireAuth);
 
 /**
  * GET /api/music-pool/:nicheId
@@ -10,7 +14,7 @@ const logger = require('../../lib/logger');
 router.get('/:nicheId', async (req, res) => {
   try {
     const nicheId = parseInt(req.params.nicheId);
-    const musicPool = await musicPoolModel.getMusicPoolByNiche(nicheId);
+    const musicPool = await musicPoolModel.getMusicPoolByNiche(nicheId, req.userId);
     
     res.json({
       success: true,
@@ -55,6 +59,7 @@ router.post('/', async (req, res) => {
     const poolId = await musicPoolModel.addMusicToPool({
       nicheId,
       musicId,
+      userId: req.userId,
       selectionPriority: selectionPriority || 1,
       isDefault: isDefault || false,
       moodOverride: moodOverride || null,
@@ -101,7 +106,7 @@ router.put('/:id', async (req, res) => {
     const poolId = parseInt(req.params.id);
     const updates = req.body;
 
-    const success = await musicPoolModel.updateMusicInPool(poolId, updates);
+    const success = await musicPoolModel.updateMusicInPool(poolId, req.userId, updates);
 
     if (!success) {
       return res.status(404).json({
@@ -132,7 +137,7 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const poolId = parseInt(req.params.id);
-    const success = await musicPoolModel.removeMusicFromPool(poolId);
+    const success = await musicPoolModel.removeMusicFromPool(poolId, req.userId);
 
     if (!success) {
       return res.status(404).json({
@@ -165,7 +170,7 @@ router.get('/:nicheId/mood/:mood/energy/:energy', async (req, res) => {
     const nicheId = parseInt(req.params.nicheId);
     const { mood, energy } = req.params;
 
-    const tracks = await musicPoolModel.getMusicByMoodAndEnergy(nicheId, mood, energy);
+    const tracks = await musicPoolModel.getMusicByMoodAndEnergy(nicheId, req.userId, mood, energy);
 
     res.json({
       success: true,
@@ -187,7 +192,7 @@ router.get('/:nicheId/mood/:mood/energy/:energy', async (req, res) => {
 router.get('/:nicheId/default', async (req, res) => {
   try {
     const nicheId = parseInt(req.params.nicheId);
-    const defaultMusic = await musicPoolModel.getDefaultMusic(nicheId);
+    const defaultMusic = await musicPoolModel.getDefaultMusic(nicheId, req.userId);
 
     if (!defaultMusic) {
       return res.status(404).json({
@@ -216,7 +221,7 @@ router.get('/:nicheId/default', async (req, res) => {
 router.get('/:nicheId/stats', async (req, res) => {
   try {
     const nicheId = parseInt(req.params.nicheId);
-    const musicPool = await musicPoolModel.getMusicPoolByNiche(nicheId);
+    const musicPool = await musicPoolModel.getMusicPoolByNiche(nicheId, req.userId);
 
     const stats = {
       totalTracks: musicPool.length,

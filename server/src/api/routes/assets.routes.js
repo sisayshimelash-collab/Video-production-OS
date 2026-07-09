@@ -3,16 +3,35 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const { requireAuth } = require('../middleware/auth.middleware');
+const { pool } = require('../../db/connection');
 const config = require('../../config');
 const logger = require('../../lib/logger');
 
 const router = express.Router();
 
+// Protect all asset routes with authentication
+router.use(requireAuth);
+
+/**
+ * Helper: Get user's video job IDs from database
+ * @param {number} userId - User ID
+ * @returns {Promise<Set<string>>} Set of job IDs owned by user
+ */
+async function getUserJobIds(userId) {
+  const [videos] = await pool.query(
+    'SELECT DISTINCT job_id FROM videos WHERE user_id = ? AND job_id IS NOT NULL',
+    [userId]
+  );
+  return new Set(videos.map(v => v.job_id));
+}
+
 /**
  * Helper: Scan all job directories to find cached assets
- * Returns array of asset metadata
+ * Returns array of asset metadata filtered by user
+ * @param {number} userId - User ID for filtering
  */
-function scanAllAssets() {
+async function scanAllAssets(userId) {
   const assets = [];
   const jobsDir = config.storage.jobs;
   
@@ -20,11 +39,20 @@ function scanAllAssets() {
     return assets;
   }
   
+  // Get job IDs that belong to this user
+  const userJobIds = await getUserJobIds(userId);
+  
   const jobDirs = fs.readdirSync(jobsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory());
   
   for (const jobDir of jobDirs) {
     const jobId = jobDir.name;
+    
+    // Skip jobs that don't belong to this user
+    if (!userJobIds.has(jobId)) {
+      continue;
+    }
+    
     const assetsDir = path.join(jobsDir, jobId, 'assets');
     
     if (!fs.existsSync(assetsDir)) continue;
@@ -94,10 +122,11 @@ function scanAllAssets() {
 }
 
 /**
- * Helper: Scan entity caches across all jobs
+ * Helper: Scan entity caches across all jobs (filtered by user)
  * Returns array of cached entity mappings
+ * @param {number} userId - User ID for filtering
  */
-function scanEntityCaches() {
+async function scanEntityCaches(userId) {
   const entityMappings = [];
   const jobsDir = config.storage.jobs;
   
@@ -105,11 +134,20 @@ function scanEntityCaches() {
     return entityMappings;
   }
   
+  // Get job IDs that belong to this user
+  const userJobIds = await getUserJobIds(userId);
+  
   const jobDirs = fs.readdirSync(jobsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory());
   
   for (const jobDir of jobDirs) {
     const jobId = jobDir.name;
+    
+    // Skip jobs that don't belong to this user
+    if (!userJobIds.has(jobId)) {
+      continue;
+    }
+    
     const cachePath = path.join(jobsDir, jobId, 'entity-cache.json');
     
     if (!fs.existsSync(cachePath)) continue;
@@ -149,7 +187,7 @@ function scanEntityCaches() {
 
 /**
  * GET /api/assets
- * List all cached assets with metadata
+ * List all cached assets with metadata (filtered by user)
  * 
  * Query params:
  * - type: 'file' | 'entity' | 'all' (default: 'all')
@@ -157,7 +195,7 @@ function scanEntityCaches() {
  * - page: number (default: 1)
  * - limit: number (default: 20, max: 100)
  */
-router.get('/', (req, res, next) => {
+router.get('/', async (req, res, next) => {
   try {
     const typeFilter = req.query.type || 'all'; // file, entity, all
     const formatFilter = req.query.format || 'all'; // image, video, all
@@ -167,9 +205,9 @@ router.get('/', (req, res, next) => {
     let fileAssets = [];
     let entityCaches = [];
     
-    // Scan file assets
+    // Scan file assets (filtered by user)
     if (typeFilter === 'all' || typeFilter === 'file') {
-      fileAssets = scanAllAssets();
+      fileAssets = await scanAllAssets(req.userId);
       
       // Apply format filter
       if (formatFilter !== 'all') {
@@ -177,9 +215,9 @@ router.get('/', (req, res, next) => {
       }
     }
     
-    // Scan entity caches
+    // Scan entity caches (filtered by user)
     if (typeFilter === 'all' || typeFilter === 'entity') {
-      entityCaches = scanEntityCaches();
+      entityCaches = await scanEntityCaches(req.userId);
     }
     
     // Calculate stats

@@ -5,6 +5,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs').promises;
 const { spawn } = require('child_process');
+const { requireAuth } = require('../middleware/auth.middleware');
 const { 
   getAllMusic, 
   getMusicById, 
@@ -17,6 +18,9 @@ const logger = require('../../lib/logger');
 
 const router = express.Router();
 const log = logger.child({ module: 'music-routes' });
+
+// Protect all music routes with authentication
+router.use(requireAuth);
 
 // Configure multer for music file uploads
 const storage = multer.diskStorage({
@@ -85,7 +89,7 @@ async function getAudioDuration(filePath) {
  */
 router.get('/', async (req, res) => {
   try {
-    const music = await getAllMusic();
+    const music = await getAllMusic(req.userId);  // Pass userId
     res.json({ success: true, music });
   } catch (err) {
     log.error({ err }, 'Failed to get music');
@@ -113,7 +117,7 @@ router.get('/stats', async (req, res) => {
  */
 router.get('/:id', async (req, res) => {
   try {
-    const music = await getMusicById(req.params.id);
+    const music = await getMusicById(req.params.id, req.userId);  // Pass userId
     if (!music) {
       return res.status(404).json({ success: false, error: 'Music not found' });
     }
@@ -153,6 +157,7 @@ router.post('/', upload.single('file'), async (req, res) => {
     }
 
     const music = await createMusic({
+      userId: req.userId,  // Pass userId
       name: name || req.file.originalname,
       filePath: relativePath,
       durationSeconds,
@@ -230,7 +235,7 @@ router.put('/:id', async (req, res) => {
  */
 router.delete('/:id', async (req, res) => {
   try {
-    const music = await getMusicById(req.params.id);
+    const music = await getMusicById(req.params.id, req.userId);  // Pass userId
     if (!music) {
       return res.status(404).json({ success: false, error: 'Music not found' });
     }

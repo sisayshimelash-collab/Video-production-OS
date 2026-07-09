@@ -4,8 +4,11 @@ const { pool } = require('../db/connection');
 
 /**
  * Get all content items for a niche (optionally filtered by pillar)
+ * @param {number} nicheId - Niche ID
+ * @param {number|null} pillarId - Optional pillar ID filter
+ * @param {number} userId - User ID for ownership verification
  */
-async function getContentByNiche(nicheId, pillarId = null) {
+async function getContentByNiche(nicheId, pillarId = null, userId) {
   let query = `
     SELECT 
       c.id,
@@ -26,10 +29,10 @@ async function getContentByNiche(nicheId, pillarId = null) {
     FROM content_library c
     LEFT JOIN niches n ON c.niche_id = n.id
     LEFT JOIN content_pillars p ON c.pillar_id = p.id
-    WHERE c.niche_id = ? AND c.is_active = TRUE
+    WHERE c.niche_id = ? AND c.is_active = TRUE AND c.user_id = ?
   `;
   
-  const params = [nicheId];
+  const params = [nicheId, userId];
   
   if (pillarId) {
     query += ' AND c.pillar_id = ?';
@@ -43,9 +46,10 @@ async function getContentByNiche(nicheId, pillarId = null) {
 }
 
 /**
- * Get all content items (all niches)
+ * Get all content items (all niches) for a user
+ * @param {number} userId - User ID
  */
-async function getAllContent() {
+async function getAllContent(userId) {
   const [items] = await pool.query(`
     SELECT 
       c.id,
@@ -66,17 +70,19 @@ async function getAllContent() {
     FROM content_library c
     LEFT JOIN niches n ON c.niche_id = n.id
     LEFT JOIN content_pillars p ON c.pillar_id = p.id
-    WHERE c.is_active = TRUE
+    WHERE c.is_active = TRUE AND c.user_id = ?
     ORDER BY c.is_completed ASC, c.created_at DESC
-  `);
+  `, [userId]);
 
   return items;
 }
 
 /**
  * Get single content item by ID
+ * @param {number} id - Content ID
+ * @param {number} userId - User ID for ownership verification
  */
-async function getContentById(id) {
+async function getContentById(id, userId) {
   const [items] = await pool.query(`
     SELECT 
       c.id,
@@ -92,41 +98,43 @@ async function getContentById(id) {
       c.updated_at as updatedAt,
       c.completed_at as completedAt,
       n.name as nicheName,
-      n.icon as nicheIcon,
       p.name as pillarName
     FROM content_library c
     LEFT JOIN niches n ON c.niche_id = n.id
     LEFT JOIN content_pillars p ON c.pillar_id = p.id
-    WHERE c.id = ?
-  `, [id]);
+    WHERE c.id = ? AND c.user_id = ?
+  `, [id, userId]);
 
   return items[0] || null;
 }
 
 /**
  * Create new content item
+ * @param {number} userId - User ID who owns this content
  */
-async function createContent({ nicheId, pillarId, title, description, script, customMusicId }) {
+async function createContent({ userId, nicheId, pillarId, title, description, script, customMusicId }) {
   const [result] = await pool.query(
-    'INSERT INTO content_library (niche_id, pillar_id, title, description, script, custom_music_id) VALUES (?, ?, ?, ?, ?, ?)',
-    [nicheId, pillarId || null, title, description || null, script || null, customMusicId || null]
+    'INSERT INTO content_library (user_id, niche_id, pillar_id, title, description, script, custom_music_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [userId, nicheId, pillarId || null, title, description || null, script || null, customMusicId || null]
   );
 
-  return await getContentById(result.insertId);
+  return await getContentById(result.insertId, userId);
 }
 
 /**
  * Update content item
+ * @param {number} id - Content ID
+ * @param {number} userId - User ID for ownership verification
  */
-async function updateContent(id, { title, description, script, pillarId, customMusicId }) {
+async function updateContent(id, userId, { title, description, script, pillarId, customMusicId }) {
   await pool.query(
     `UPDATE content_library 
      SET title = ?, description = ?, script = ?, pillar_id = ?, custom_music_id = ?
-     WHERE id = ?`,
-    [title, description || null, script || null, pillarId || null, customMusicId || null, id]
+     WHERE id = ? AND user_id = ?`,
+    [title, description || null, script || null, pillarId || null, customMusicId || null, id, userId]
   );
 
-  return await getContentById(id);
+  return await getContentById(id, userId);
 }
 
 /**
@@ -154,9 +162,10 @@ async function deleteContent(id) {
 }
 
 /**
- * Get content statistics per niche
+ * Get content statistics per niche (filtered by user)
+ * @param {number} userId - User ID
  */
-async function getContentStats() {
+async function getContentStats(userId) {
   const [stats] = await pool.query(`
     SELECT 
       n.id as nicheId,
@@ -166,11 +175,11 @@ async function getContentStats() {
       SUM(CASE WHEN c.is_completed = TRUE THEN 1 ELSE 0 END) as completedIdeas,
       SUM(CASE WHEN c.is_completed = FALSE THEN 1 ELSE 0 END) as pendingIdeas
     FROM niches n
-    LEFT JOIN content_library c ON n.id = c.niche_id AND c.is_active = TRUE
-    WHERE n.is_active = TRUE
+    LEFT JOIN content_library c ON n.id = c.niche_id AND c.is_active = TRUE AND c.user_id = ?
+    WHERE n.is_active = TRUE AND n.user_id = ?
     GROUP BY n.id, n.name, n.icon
     ORDER BY n.name ASC
-  `);
+  `, [userId, userId]);
 
   return stats;
 }

@@ -1,6 +1,75 @@
 import { useState, useEffect } from 'react';
 import api, { fetchNiches } from '../../lib/api';
 
+// Video Player Component with Auth
+function VideoPlayer({ videoUrl }) {
+  const [blobUrl, setBlobUrl] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let objectUrl = null;
+
+    async function loadVideo() {
+      try {
+        setLoading(true);
+        console.log('🎬 Loading video from:', videoUrl);
+        
+        // Fetch video with authentication
+        const response = await api.get(videoUrl, {
+          responseType: 'blob',
+          timeout: 120000,
+        });
+
+        console.log('✅ Video loaded, size:', response.data.size);
+        objectUrl = URL.createObjectURL(response.data);
+        setBlobUrl(objectUrl);
+        setError(null);
+      } catch (err) {
+        console.error('❌ Failed to load video:', err);
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadVideo();
+
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [videoUrl]);
+
+  if (loading) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="text-white text-sm">Loading video...</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="text-red-400 text-sm">Error: {error}</div>
+      </div>
+    );
+  }
+
+  return (
+    <video
+      controls
+      autoPlay
+      className="w-full h-full"
+      src={blobUrl}
+    >
+      Your browser does not support the video tag.
+    </video>
+  );
+}
+
 export function VideoLibrary() {
   const [videos, setVideos] = useState([]);
   const [niches, setNiches] = useState([]);
@@ -53,6 +122,34 @@ export function VideoLibrary() {
       alert('Failed to delete video: ' + (err.response?.data?.error || err.message));
     } finally {
       setDeleting(null);
+    }
+  }
+
+  async function handleDownload(video) {
+    try {
+      console.log('📥 Downloading video:', video.title);
+      
+      // Use API client to download with auth
+      const response = await api.get(video.downloadUrl, {
+        responseType: 'blob',
+        timeout: 120000,
+      });
+
+      // Create download link
+      const blob = response.data;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${video.title}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      console.log('✅ Download initiated');
+    } catch (err) {
+      console.error('❌ Download failed:', err);
+      alert('Failed to download video: ' + (err.response?.data?.message || err.message));
     }
   }
 
@@ -286,13 +383,12 @@ export function VideoLibrary() {
                   >
                     Preview
                   </button>
-                  <a
-                    href={`http://localhost:3001${video.downloadUrl}`}
-                    download
+                  <button
+                    onClick={() => handleDownload(video)}
                     className="px-3 py-1.5 text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
                   >
                     Download
-                  </a>
+                  </button>
                   <button
                     onClick={() => handleDelete(video.jobId)}
                     disabled={deleting === video.jobId}
@@ -340,25 +436,17 @@ export function VideoLibrary() {
 
               {/* Video Player */}
               <div className="aspect-video bg-black rounded-xl overflow-hidden shadow-2xl">
-                <video
-                  controls
-                  autoPlay
-                  className="w-full h-full"
-                  src={`http://localhost:3001${selectedVideo.videoUrl}`}
-                >
-                  Your browser does not support the video tag.
-                </video>
+                <VideoPlayer videoUrl={selectedVideo.videoUrl} />
               </div>
 
               {/* Actions */}
               <div className="flex items-center gap-2">
-                <a
-                  href={`http://localhost:3001${selectedVideo.downloadUrl}`}
-                  download
+                <button
+                  onClick={() => handleDownload(selectedVideo)}
                   className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-500 to-purple-500 hover:shadow-lg hover:shadow-indigo-500/50 rounded-xl text-center transition-all duration-200"
                 >
                   Download Video
-                </a>
+                </button>
                 <button
                   onClick={() => {
                     setSelectedVideo(null);

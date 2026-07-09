@@ -2,10 +2,14 @@
 
 const express = require('express');
 const { ValidationError } = require('../../lib/errors');
+const { requireAuth } = require('../middleware/auth.middleware');
 const pillarModel = require('../../models/pillar.model');
 const nicheModel = require('../../models/niche.model');
 
 const router = express.Router();
+
+// Protect all pillar routes with authentication
+router.use(requireAuth);
 
 /**
  * GET /api/pillars?nicheId=X
@@ -19,7 +23,7 @@ router.get('/', async (req, res, next) => {
       throw new ValidationError('nicheId query parameter is required');
     }
     
-    const pillars = await pillarModel.getPillarsByNiche(parseInt(nicheId));
+    const pillars = await pillarModel.getPillarsByNiche(parseInt(nicheId), req.userId);
     res.json({ pillars });
   } catch (err) {
     next(err);
@@ -33,7 +37,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const pillar = await pillarModel.getPillarById(id);
+    const pillar = await pillarModel.getPillarById(id, req.userId);
     
     if (!pillar) {
       throw new ValidationError('Pillar not found');
@@ -69,17 +73,12 @@ router.post('/', async (req, res, next) => {
       throw new ValidationError('Pillar name is required');
     }
     
-    // Verify niche exists
-    const niche = await nicheModel.getNicheById(nicheId);
-    if (!niche) {
-      throw new ValidationError(`Niche with ID ${nicheId} not found`);
-    }
-    
     const pillar = await pillarModel.createPillar({
       nicheId,
       name: name.trim(),
       description: description?.trim() || null,
-      sortOrder: sortOrder || 0
+      sortOrder: sortOrder || 0,
+      userId: req.userId
     });
     
     res.status(201).json({ 
@@ -106,20 +105,15 @@ router.put('/:id', async (req, res, next) => {
     const { id } = req.params;
     const { name, description, sortOrder } = req.body;
     
-    const existing = await pillarModel.getPillarById(id);
-    if (!existing) {
-      throw new ValidationError('Pillar not found');
-    }
-    
     // Validation
     if (!name || !name.trim()) {
       throw new ValidationError('Pillar name is required');
     }
     
-    const pillar = await pillarModel.updatePillar(id, {
+    const pillar = await pillarModel.updatePillar(id, req.userId, {
       name: name.trim(),
       description: description?.trim() || null,
-      sortOrder: sortOrder !== undefined ? sortOrder : existing.sortOrder
+      sortOrder: sortOrder
     });
     
     res.json({ 
@@ -152,7 +146,7 @@ router.post('/reorder', async (req, res, next) => {
       throw new ValidationError('pillarIds must be a non-empty array');
     }
     
-    await pillarModel.reorderPillars(nicheId, pillarIds);
+    await pillarModel.reorderPillars(nicheId, req.userId, pillarIds);
     
     res.json({ 
       success: true,
@@ -171,12 +165,7 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
     
-    const existing = await pillarModel.getPillarById(id);
-    if (!existing) {
-      throw new ValidationError('Pillar not found');
-    }
-    
-    await pillarModel.deletePillar(id);
+    await pillarModel.deletePillar(id, req.userId);
     
     res.json({ 
       success: true,

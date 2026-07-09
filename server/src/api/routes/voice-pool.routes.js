@@ -1,9 +1,13 @@
 const express = require('express');
 const router = express.Router();
+const { requireAuth } = require('../middleware/auth.middleware');
 const voicePoolModel = require('../../models/voice-pool.model');
 const voiceAssignmentService = require('../../services/voice/voice-assignment.service');
 const roleDetector = require('../../services/voice/role-detector.service');
 const logger = require('../../lib/logger');
+
+// Protect all voice-pool routes with authentication
+router.use(requireAuth);
 
 /**
  * GET /api/voice-pool/:nicheId
@@ -12,7 +16,7 @@ const logger = require('../../lib/logger');
 router.get('/:nicheId', async (req, res) => {
   try {
     const nicheId = parseInt(req.params.nicheId);
-    const voices = await voicePoolModel.getVoicePoolByNiche(nicheId);
+    const voices = await voicePoolModel.getVoicePoolByNiche(nicheId, req.userId);
     
     res.json({
       success: true,
@@ -54,6 +58,7 @@ router.post('/', async (req, res) => {
 
     const voicePoolId = await voicePoolModel.addVoiceToPool({
       nicheId,
+      userId: req.userId,
       voiceProvider,
       voiceIdentifier,
       voiceDisplayName,
@@ -90,7 +95,7 @@ router.put('/:id', async (req, res) => {
     const voicePoolId = parseInt(req.params.id);
     const updates = req.body;
 
-    const success = await voicePoolModel.updateVoiceInPool(voicePoolId, updates);
+    const success = await voicePoolModel.updateVoiceInPool(voicePoolId, req.userId, updates);
 
     if (!success) {
       return res.status(404).json({
@@ -121,7 +126,7 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const voicePoolId = parseInt(req.params.id);
-    const success = await voicePoolModel.removeVoiceFromPool(voicePoolId);
+    const success = await voicePoolModel.removeVoiceFromPool(voicePoolId, req.userId);
 
     if (!success) {
       return res.status(404).json({

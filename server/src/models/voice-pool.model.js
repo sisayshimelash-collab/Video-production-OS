@@ -6,29 +6,31 @@ const { pool } = require('../db/connection');
  */
 
 /**
- * Get all voices in a niche's voice pool
+ * Get all voices in a niche's voice pool (with user ownership check)
  * @param {number} nicheId - Niche ID
+ * @param {number} userId - User ID
  * @returns {Promise<Array>} - Array of voice configurations
  */
-async function getVoicePoolByNiche(nicheId) {
+async function getVoicePoolByNiche(nicheId, userId) {
   const [rows] = await pool.query(
     `SELECT 
-      id,
-      niche_id,
-      voice_provider,
-      voice_identifier,
-      voice_display_name,
-      voice_role,
-      role_priority,
-      voice_characteristics,
-      display_order,
-      is_active,
-      created_at,
-      updated_at
-    FROM niche_voice_pool
-    WHERE niche_id = ? AND is_active = TRUE
-    ORDER BY voice_role, role_priority DESC, display_order`,
-    [nicheId]
+      nvp.id,
+      nvp.niche_id,
+      nvp.voice_provider,
+      nvp.voice_identifier,
+      nvp.voice_display_name,
+      nvp.voice_role,
+      nvp.role_priority,
+      nvp.voice_characteristics,
+      nvp.display_order,
+      nvp.is_active,
+      nvp.created_at,
+      nvp.updated_at
+    FROM niche_voice_pool nvp
+    INNER JOIN niches n ON nvp.niche_id = n.id
+    WHERE nvp.niche_id = ? AND n.user_id = ? AND nvp.is_active = TRUE
+    ORDER BY nvp.voice_role, nvp.role_priority DESC, nvp.display_order`,
+    [nicheId, userId]
   );
 
   // Parse JSON fields
@@ -41,29 +43,31 @@ async function getVoicePoolByNiche(nicheId) {
 }
 
 /**
- * Get voices by role for a niche
+ * Get voices by role for a niche (with user ownership check)
  * @param {number} nicheId - Niche ID
+ * @param {number} userId - User ID
  * @param {string} role - Voice role (narrator, expert, host, character, questioner, default)
  * @returns {Promise<Array>} - Array of matching voices
  */
-async function getVoicesByRole(nicheId, role) {
+async function getVoicesByRole(nicheId, userId, role) {
   const [rows] = await pool.query(
     `SELECT 
-      id,
-      niche_id,
-      voice_provider,
-      voice_identifier,
-      voice_display_name,
-      voice_role,
-      role_priority,
-      voice_characteristics,
-      display_order,
-      is_active
-    FROM niche_voice_pool
-    WHERE niche_id = ? AND voice_role = ? AND is_active = TRUE
-    ORDER BY role_priority DESC, display_order
+      nvp.id,
+      nvp.niche_id,
+      nvp.voice_provider,
+      nvp.voice_identifier,
+      nvp.voice_display_name,
+      nvp.voice_role,
+      nvp.role_priority,
+      nvp.voice_characteristics,
+      nvp.display_order,
+      nvp.is_active
+    FROM niche_voice_pool nvp
+    INNER JOIN niches n ON nvp.niche_id = n.id
+    WHERE nvp.niche_id = ? AND n.user_id = ? AND nvp.voice_role = ? AND nvp.is_active = TRUE
+    ORDER BY nvp.role_priority DESC, nvp.display_order
     LIMIT 1`,
-    [nicheId, role]
+    [nicheId, userId, role]
   );
 
   if (rows.length === 0) return null;
@@ -78,13 +82,14 @@ async function getVoicesByRole(nicheId, role) {
 }
 
 /**
- * Add a voice to niche's voice pool
+ * Add a voice to niche's voice pool (with user ownership check)
  * @param {Object} voiceData - Voice configuration
  * @returns {Promise<number>} - Inserted voice pool ID
  */
 async function addVoiceToPool(voiceData) {
   const {
     nicheId,
+    userId,
     voiceProvider,
     voiceIdentifier,
     voiceDisplayName,
@@ -93,6 +98,16 @@ async function addVoiceToPool(voiceData) {
     voiceCharacteristics = null,
     displayOrder = 0
   } = voiceData;
+
+  // Verify user owns the niche
+  const [niches] = await pool.query(
+    'SELECT id FROM niches WHERE id = ? AND user_id = ?',
+    [nicheId, userId]
+  );
+  
+  if (niches.length === 0) {
+    throw new Error('Niche not found or access denied');
+  }
 
   const [result] = await pool.query(
     `INSERT INTO niche_voice_pool 
@@ -114,12 +129,25 @@ async function addVoiceToPool(voiceData) {
 }
 
 /**
- * Update a voice in the pool
+ * Update a voice in the pool (with user ownership check)
  * @param {number} voicePoolId - Voice pool entry ID
+ * @param {number} userId - User ID
  * @param {Object} updates - Fields to update
  * @returns {Promise<boolean>} - Success status
  */
-async function updateVoiceInPool(voicePoolId, updates) {
+async function updateVoiceInPool(voicePoolId, userId, updates) {
+  // Verify user owns the voice through niche
+  const [voices] = await pool.query(
+    `SELECT nvp.id FROM niche_voice_pool nvp
+     INNER JOIN niches n ON nvp.niche_id = n.id
+     WHERE nvp.id = ? AND n.user_id = ?`,
+    [voicePoolId, userId]
+  );
+  
+  if (voices.length === 0) {
+    throw new Error('Voice not found or access denied');
+  }
+  
   const allowedFields = [
     'voice_display_name',
     'voice_role',
@@ -159,11 +187,24 @@ async function updateVoiceInPool(voicePoolId, updates) {
 }
 
 /**
- * Remove a voice from the pool (soft delete)
+ * Remove a voice from the pool (soft delete with user ownership check)
  * @param {number} voicePoolId - Voice pool entry ID
+ * @param {number} userId - User ID
  * @returns {Promise<boolean>} - Success status
  */
-async function removeVoiceFromPool(voicePoolId) {
+async function removeVoiceFromPool(voicePoolId, userId) {
+  // Verify user owns the voice through niche
+  const [voices] = await pool.query(
+    `SELECT nvp.id FROM niche_voice_pool nvp
+     INNER JOIN niches n ON nvp.niche_id = n.id
+     WHERE nvp.id = ? AND n.user_id = ?`,
+    [voicePoolId, userId]
+  );
+  
+  if (voices.length === 0) {
+    throw new Error('Voice not found or access denied');
+  }
+  
   const [result] = await pool.query(
     `UPDATE niche_voice_pool SET is_active = FALSE WHERE id = ?`,
     [voicePoolId]
@@ -173,44 +214,49 @@ async function removeVoiceFromPool(voicePoolId) {
 }
 
 /**
- * Get default voice for niche (fallback when no role match)
+ * Get default voice for niche (fallback when no role match) with user ownership check
  * @param {number} nicheId - Niche ID
+ * @param {number} userId - User ID
  * @returns {Promise<Object|null>} - Default voice or null
  */
-async function getDefaultVoice(nicheId) {
+async function getDefaultVoice(nicheId, userId) {
   // Try to get a voice with 'default' role
-  const defaultVoice = await getVoicesByRole(nicheId, 'default');
+  const defaultVoice = await getVoicesByRole(nicheId, userId, 'default');
   if (defaultVoice) return defaultVoice;
 
   // Fallback: get any active voice
   const [rows] = await pool.query(
     `SELECT 
-      id,
-      niche_id,
-      voice_provider,
-      voice_identifier,
-      voice_display_name,
-      voice_role,
-      role_priority
-    FROM niche_voice_pool
-    WHERE niche_id = ? AND is_active = TRUE
-    ORDER BY role_priority DESC, display_order
+      nvp.id,
+      nvp.niche_id,
+      nvp.voice_provider,
+      nvp.voice_identifier,
+      nvp.voice_display_name,
+      nvp.voice_role,
+      nvp.role_priority
+    FROM niche_voice_pool nvp
+    INNER JOIN niches n ON nvp.niche_id = n.id
+    WHERE nvp.niche_id = ? AND n.user_id = ? AND nvp.is_active = TRUE
+    ORDER BY nvp.role_priority DESC, nvp.display_order
     LIMIT 1`,
-    [nicheId]
+    [nicheId, userId]
   );
 
   return rows.length > 0 ? rows[0] : null;
 }
 
 /**
- * Check if niche has multi-voice setup
+ * Check if niche has multi-voice setup (with user ownership check)
  * @param {number} nicheId - Niche ID
+ * @param {number} userId - User ID
  * @returns {Promise<boolean>} - True if niche has multiple active voices
  */
-async function hasMultiVoiceSetup(nicheId) {
+async function hasMultiVoiceSetup(nicheId, userId) {
   const [rows] = await pool.query(
-    `SELECT COUNT(*) as count FROM niche_voice_pool WHERE niche_id = ? AND is_active = TRUE`,
-    [nicheId]
+    `SELECT COUNT(*) as count FROM niche_voice_pool nvp
+     INNER JOIN niches n ON nvp.niche_id = n.id
+     WHERE nvp.niche_id = ? AND n.user_id = ? AND nvp.is_active = TRUE`,
+    [nicheId, userId]
   );
 
   return rows[0].count > 1;

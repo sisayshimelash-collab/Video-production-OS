@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../contexts/AuthContext";
 import { useJob } from "../features/job/useJob";
 import { JobForm } from "../features/job/JobForm";
 import { JobStatus } from "../features/job/JobStatus";
@@ -31,6 +32,7 @@ const TABS = [
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const { job, loading, error, startJob, reset, refreshJob } = useJob();
   const [activeTab, setActiveTab] = useState("create");
 
@@ -44,6 +46,11 @@ export default function Dashboard() {
   if (isActive && activeTab !== "create") {
     setActiveTab("create");
   }
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-indigo-50/50">
@@ -78,18 +85,46 @@ export default function Dashboard() {
               </div>
             </div>
             
-            {showReset && activeTab === "create" && (
+            <div className="flex items-center gap-2 sm:gap-3">
+              {/* User info */}
+              <div className="glass border border-white/50 rounded-xl px-3 sm:px-4 py-2 shadow-lg">
+                <div className="flex items-center gap-2">
+                  <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center">
+                    <span className="text-white text-xs sm:text-sm font-bold">
+                      {user?.username?.[0]?.toUpperCase() || 'U'}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block">
+                    <p className="text-xs font-semibold text-slate-900">{user?.username}</p>
+                    <p className="text-[10px] text-slate-500 capitalize">{user?.tier} tier</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Logout button */}
               <button
-                onClick={reset}
-                className="group flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 bg-white/80 backdrop-blur-sm hover:bg-white border border-slate-200/50 rounded-xl transition-all duration-200 hover:shadow-lg hover:scale-105 mobile-tap-highlight"
+                onClick={handleLogout}
+                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-red-600 bg-white/80 backdrop-blur-sm hover:bg-red-50 border border-slate-200/50 hover:border-red-300 rounded-xl transition-all duration-200 hover:shadow-lg hover:scale-105 mobile-tap-highlight"
               >
-                <svg className="w-3 h-3 sm:w-4 sm:h-4 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
                 </svg>
-                <span className="hidden sm:inline">New Project</span>
-                <span className="sm:hidden">New</span>
+                <span className="hidden sm:inline">Logout</span>
               </button>
-            )}
+
+              {showReset && activeTab === "create" && (
+                <button
+                  onClick={reset}
+                  className="group flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 bg-white/80 backdrop-blur-sm hover:bg-white border border-slate-200/50 rounded-xl transition-all duration-200 hover:shadow-lg hover:scale-105 mobile-tap-highlight"
+                >
+                  <svg className="w-3 h-3 sm:w-4 sm:h-4 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                  </svg>
+                  <span className="hidden sm:inline">New Project</span>
+                  <span className="sm:hidden">New</span>
+                </button>
+              )}
+            </div>
           </div>
         </header>
 

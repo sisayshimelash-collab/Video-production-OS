@@ -2,9 +2,13 @@
 
 const express = require('express');
 const { ValidationError } = require('../../lib/errors');
+const { requireAuth } = require('../middleware/auth.middleware');
 const voiceModel = require('../../models/voice.model');
 
 const router = express.Router();
+
+// Protect all voice routes with authentication
+router.use(requireAuth);
 
 /**
  * GET /api/voices
@@ -12,7 +16,7 @@ const router = express.Router();
  */
 router.get('/', async (req, res, next) => {
   try {
-    const voices = await voiceModel.getAllVoices();
+    const voices = await voiceModel.getAllVoices(req.userId);  // Pass userId
     res.json({ voices });
   } catch (err) {
     next(err);
@@ -26,7 +30,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const voice = await voiceModel.getVoiceById(id);
+    const voice = await voiceModel.getVoiceById(id, req.userId);  // Pass userId
     
     if (!voice) {
       throw new ValidationError('Voice not found');
@@ -69,6 +73,7 @@ router.post('/', async (req, res, next) => {
     }
     
     const voice = await voiceModel.createVoice({
+      userId: req.userId,  // Pass userId
       name: name.trim(),
       voiceId: voiceId.trim(),
       provider: provider || 'fish-audio',
@@ -100,7 +105,7 @@ router.put('/:id', async (req, res, next) => {
     const { id } = req.params;
     const { name, voiceId, provider, description } = req.body;
     
-    const existing = await voiceModel.getVoiceById(id);
+    const existing = await voiceModel.getVoiceById(id, req.userId);  // Pass userId
     if (!existing) {
       throw new ValidationError('Voice not found');
     }
@@ -146,7 +151,7 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
     
-    const existing = await voiceModel.getVoiceById(id);
+    const existing = await voiceModel.getVoiceById(id, req.userId);  // Pass userId
     if (!existing) {
       throw new ValidationError('Voice not found');
     }

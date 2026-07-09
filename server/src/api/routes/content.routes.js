@@ -2,6 +2,7 @@
 
 const express = require('express');
 const { ValidationError } = require('../../lib/errors');
+const { requireAuth } = require('../middleware/auth.middleware');
 const contentModel = require('../../models/content.model');
 const nicheModel = require('../../models/niche.model');
 const jobManager = require('../../jobs/job.manager');
@@ -9,13 +10,16 @@ const logger = require('../../lib/logger');
 
 const router = express.Router();
 
+// Protect all content routes with authentication
+router.use(requireAuth);
+
 /**
  * GET /api/content/stats
  * Get content statistics per niche
  */
 router.get('/stats', async (req, res, next) => {
   try {
-    const stats = await contentModel.getContentStats();
+    const stats = await contentModel.getContentStats(req.userId);  // Pass userId
     res.json({ stats });
   } catch (err) {
     next(err);
@@ -34,10 +38,11 @@ router.get('/', async (req, res, next) => {
     if (nicheId) {
       items = await contentModel.getContentByNiche(
         parseInt(nicheId),
-        pillarId ? parseInt(pillarId) : null
+        pillarId ? parseInt(pillarId) : null,
+        req.userId  // Pass userId
       );
     } else {
-      items = await contentModel.getAllContent();
+      items = await contentModel.getAllContent(req.userId);  // Pass userId
     }
     
     res.json({ items });
@@ -53,7 +58,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const item = await contentModel.getContentById(id);
+    const item = await contentModel.getContentById(id, req.userId);  // Pass userId
     
     if (!item) {
       throw new ValidationError('Content item not found');
@@ -90,13 +95,14 @@ router.post('/', async (req, res, next) => {
       throw new ValidationError('Title is required');
     }
     
-    // Verify niche exists
-    const niche = await nicheModel.getNicheById(nicheId);
+    // Verify niche exists and user owns it
+    const niche = await nicheModel.getNicheById(nicheId, req.userId);
     if (!niche) {
       throw new ValidationError(`Niche with ID ${nicheId} not found`);
     }
     
     const item = await contentModel.createContent({
+      userId: req.userId,  // Pass userId
       nicheId,
       pillarId: pillarId || null,
       title: title.trim(),
@@ -132,7 +138,7 @@ router.put('/:id', async (req, res, next) => {
     const { id } = req.params;
     const { title, description, script, pillarId, customMusicId } = req.body;
     
-    const existing = await contentModel.getContentById(id);
+    const existing = await contentModel.getContentById(id, req.userId);  // Pass userId
     if (!existing) {
       throw new ValidationError('Content item not found');
     }
@@ -142,7 +148,7 @@ router.put('/:id', async (req, res, next) => {
       throw new ValidationError('Title is required');
     }
     
-    const item = await contentModel.updateContent(id, {
+    const item = await contentModel.updateContent(id, req.userId, {  // Pass userId
       title: title.trim(),
       description: description?.trim() || null,
       script: script?.trim() || null,
@@ -169,7 +175,7 @@ router.patch('/:id/toggle', async (req, res, next) => {
   try {
     const { id } = req.params;
     
-    const existing = await contentModel.getContentById(id);
+    const existing = await contentModel.getContentById(id, req.userId);  // Pass userId
     if (!existing) {
       throw new ValidationError('Content item not found');
     }
@@ -202,7 +208,7 @@ router.post('/:id/generate', async (req, res, next) => {
   try {
     const { id } = req.params;
     
-    const item = await contentModel.getContentById(id);
+    const item = await contentModel.getContentById(id, req.userId);  // Pass userId
     if (!item) {
       throw new ValidationError('Content item not found');
     }
@@ -213,7 +219,7 @@ router.post('/:id/generate', async (req, res, next) => {
     }
     
     // Get niche configuration
-    const niche = await nicheModel.getNicheById(item.nicheId);
+    const niche = await nicheModel.getNicheById(item.nicheId, req.userId);  // Pass userId
     if (!niche) {
       throw new ValidationError('Associated niche not found');
     }
@@ -281,7 +287,7 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
     
-    const existing = await contentModel.getContentById(id);
+    const existing = await contentModel.getContentById(id, req.userId);  // Pass userId
     if (!existing) {
       throw new ValidationError('Content item not found');
     }

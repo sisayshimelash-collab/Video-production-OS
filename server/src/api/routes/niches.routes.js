@@ -2,15 +2,19 @@
 
 const express = require('express');
 const router = express.Router();
+const { requireAuth } = require('../middleware/auth.middleware');
 const nicheModel = require('../../models/niche.model');
 const promptModel = require('../../models/prompt.model');
 const logger = require('../../lib/logger');
+
+// Protect all niche routes with authentication
+router.use(requireAuth);
 
 // ─── GET /api/niches - List all niches ───────────────────────────────────────
 
 router.get('/', async (req, res, next) => {
   try {
-    const niches = await nicheModel.getAllNiches();
+    const niches = await nicheModel.getAllNiches(req.userId);
     res.json(niches);
   } catch (error) {
     next(error);
@@ -21,7 +25,7 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const niche = await nicheModel.getNicheById(req.params.id);
+    const niche = await nicheModel.getNicheById(req.params.id, req.userId);
     
     if (!niche) {
       return res.status(404).json({ error: 'Niche not found' });
@@ -96,6 +100,7 @@ router.post('/', async (req, res, next) => {
     console.log('✅ All validations passed, creating niche...');
 
     const niche = await nicheModel.createNiche({
+      userId: req.userId,  // NEW: Pass user ID from auth middleware
       name: name.trim(),
       description: description?.trim() || '',
       icon: icon || '📁',

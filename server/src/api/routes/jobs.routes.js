@@ -6,11 +6,15 @@ const fs = require('fs');
 const config = require('../../config');
 const logger = require('../../lib/logger');
 const { ValidationError } = require('../../lib/errors');
+const { requireAuth } = require('../middleware/auth.middleware');
 const jobManager = require('../../jobs/job.manager');
 const { runPipeline } = require('../../jobs/pipeline');
 const { isValidMode, getAvailableModes } = require('../../config/modes.config');
 
 const router = express.Router();
+
+// Protect all job routes with authentication
+router.use(requireAuth);
 
 /**
  * Valid edge-tts voice IDs the client is allowed to request.
