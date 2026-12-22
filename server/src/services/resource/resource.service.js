@@ -17,6 +17,10 @@ const { buildTextCardAsset, genericQueriesFor, reviewScenes } = require("../dire
 const { visionReview } = require("../director/vision-check");
 const { planCitedQuotes, buildCitedQuoteAsset } = require("../quotes/quote-detector");
 const { planIntentCards, buildIntentCardAsset } = require("../profile/profile-strategy");
+const { addShotVisuals } = require("../shots/shot-visuals");
+const { addSourceShots } = require("../sources/source-shots");
+const { createWikipediaService } = require("../sources/wikipedia.service");
+const { createWebSearch } = require("../sources/web-search");
 
 /**
  * Resource Manager — Asset Router
@@ -740,44 +744,6 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
     "Asset strategy resolved",
   );
 
-  // ═══════════════════════════════════════════════════════════════════════════════
-  // 🚀 PHASE 1: Try Article Screenshot (NEW - FREE VISUAL MATCHING!)
-  // ═══════════════════════════════════════════════════════════════════════════════
-  // Try to generate video from article screenshots first (best visual relevance)
-  // Only for STOCK strategy (not primitives or image_pan historical content)
-  
-  if (strategy === 'STOCK' && config.features?.articleScreenshots !== false) {
-    try {
-      const { generateArticleVideo } = require('../screenshots/article-screenshot.service');
-      
-      sceneLog.info('🎯 Attempting article screenshot generation (Phase 1 feature)');
-      
-      const articleAsset = await generateArticleVideo(
-        scene.text,                    // Use narration text for search
-        scene.index,
-        scene.actualDuration || 5,     // Target duration
-        jobId,
-        sceneLog
-      );
-      
-      if (articleAsset) {
-        sceneLog.info({ source: 'article_screenshot' }, '✅ Using article screenshot video');
-        sceneTracking.provider = 'article_screenshot';
-        
-        return {
-          ...scene,
-          assets: [articleAsset],
-          sceneTracking
-        };
-      } else {
-        sceneLog.info('⚠️ Article screenshot failed, falling back to stock footage');
-      }
-      
-    } catch (error) {
-      sceneLog.warn({ error: error.message }, '⚠️ Article screenshot error, using stock fallback');
-    }
-  }
-
   // ── ENTITY-AWARE ROUTING: Check for detected entities (REQ-4.1, REQ-4.2, REQ-4.3) ──
   // NEW: Support both batchDetectEntities (scene.entityDetection) and Gemini-provided entities (scene.visualContract)
   
@@ -1366,7 +1332,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
  * unexpected errors, only the specific "no assets found" failure mode
  * that previously had no graceful path.
  */
-async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = null, useWikimedia = true, allowQuoteCards = false) {
+async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = null, useWikimedia = true, allowQuoteCards = false, options = {}) {
   const usedIds = new Set();
   const updatedScenes = [];
 
@@ -1561,6 +1527,77 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
       log.info(vision, "Vision check complete");
     } catch (err) {
       log.warn({ err: err.message }, "Vision check failed - keeping visuals as selected");
+    }
+  }
+
+  // FAST CUTTING: split long scenes into short shots, each with its own visual (never loops one picture).
+  if (config.features?.shots !== false && options.shotSeconds > 0) {
+    try {
+      const assetDir = path.join(config.storage.jobs, jobId, "assets");
+      fs.mkdirSync(assetDir, { recursive: true });
+      const { scenes: shotted, summary: shotSummary } = await addShotVisuals(finalScenes, {
+        shotSeconds: options.shotSeconds,
+        usedIds,
+        log,
+        concurrency: 3,
+        search: (query) => fetchAssetCandidates(query, log),
+        rank: (cands, scn) => rankCandidates(cands, scn),
+        download: async (candidate, scn, shotIndex) => {
+          const ext = candidate.type === "video" ? "mp4" : "jpg";
+          const localPath = path.join(assetDir, `scene_${scn.index}_shot${shotIndex}.${ext}`);
+          try {
+            await downloadAsset(
+              candidate.url,
+              localPath,
+              log,
+              candidate.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS,
+              candidate.provider,
+            );
+            return { ...candidate, localPath };
+          } catch {
+            return null;
+          }
+        },
+      });
+      finalScenes = shotted;
+      summary.shots = shotSummary;
+      if (onProgress) onProgress({ stage: "fetching_assets", percent: 100, message: `${shotSummary.totalShots} shots planned` });
+    } catch (err) {
+      log.warn({ err: err.message }, "Shot planning failed - keeping one visual per scene");
+    }
+  }
+
+  // SHOW THE SOURCE: film the Wikipedia sentence that backs a fact (zoom + highlighter). Optional, never blocks.
+  if (config.features?.sourceShots !== false && config.features?.sourceShotShare > 0) {
+    let browser = null;
+    try {
+      const recorder = require("../sources/source-recorder");
+      const outDir = path.join(config.storage.jobs, jobId, "assets");
+      fs.mkdirSync(outDir, { recursive: true });
+      const width = modeConfig?.resolution?.width ?? 1920;
+      const height = modeConfig?.resolution?.height ?? 1080;
+      const getBrowser = async () => { browser = browser || (await recorder.launchBrowser()); return browser; };
+      const { scenes: sourced, summary: srcSummary } = await addSourceShots(finalScenes, {
+        log,
+        outDir,
+        share: config.features.sourceShotShare,
+        max: config.features.sourceShotMax,
+        wiki: createWikipediaService({ http: axios, userAgent: config.wikimedia.userAgent, log }),
+        // open web (Google, then DuckDuckGo) when Wikipedia has nothing that backs the narration
+        web: config.features.webSources === false ? null : createWebSearch({ getBrowser, log }),
+        webDelayMs: 1500,
+        record: async (o) => {
+          const b = await getBrowser();
+          return recorder.recordSourceClip({ ...o, browser: b, width, height, outFps: modeConfig?.fps ?? 30, log });
+        },
+      });
+      finalScenes = sourced;
+      summary.sourceShots = srcSummary;
+      if (srcSummary.recorded) log.info(srcSummary, "Source shots added");
+    } catch (err) {
+      log.warn({ err: err.message }, "Source shots failed - continuing without them");
+    } finally {
+      if (browser) { try { await browser.close(); } catch { /* ignore */ } }
     }
   }
 

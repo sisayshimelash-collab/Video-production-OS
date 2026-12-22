@@ -34,4 +34,25 @@ describe('credits', () => {
     const text = formatCredits(buildSourceLedger([], [a, { ...a, sceneIndex: 3 }]));
     expect(text.match(/Same \/ Wikimedia/g)).toHaveLength(1);
   });
+
+  it('credits Wikipedia articles shown as source shots, once each, including ones inside shots', () => {
+    const wp = (title, url) => ({ type: 'video', source: 'wikipedia_source', title, sourceUrl: url, license: 'CC BY-SA 4.0' });
+    const scenes = [
+      { index: 0, assets: [wp('Apollo 11', 'https://en.wikipedia.org/wiki/Apollo_11')] },
+      { index: 1, assets: [{ type: 'image' }], shots: [{ assets: [{ type: 'image' }] }, { assets: [wp('Apollo 11', 'https://en.wikipedia.org/wiki/Apollo_11')] }, { assets: [wp('Saturn V', 'https://en.wikipedia.org/wiki/Saturn_V')] }] },
+    ];
+    const { ledger, text } = buildCredits(scenes);
+    expect(ledger.sources.map((x) => x.title)).toEqual(['Apollo 11', 'Saturn V']);
+    expect(text).toContain('Sources shown on screen (Wikipedia, text under CC BY-SA 4.0):');
+    expect(text).toContain('\u2022 Saturn V \u2014 https://en.wikipedia.org/wiki/Saturn_V');
+  });
+
+  it('credits web articles shown as source shots in their own list', () => {
+    const scenes = [{ index: 0, assets: [{ type: 'video', source: 'web_source', title: 'How Apollo 11 landed', sourceUrl: 'https://www.space.com/apollo-11', host: 'space.com' }] }];
+    const { text, ledger } = buildCredits(scenes);
+    expect(ledger.sources[0]).toMatchObject({ kind: 'web', title: 'How Apollo 11 landed' });
+    expect(text).toContain('Other sources shown on screen (short excerpts, for commentary):');
+    expect(text).toContain('\u2022 How Apollo 11 landed \u2014 https://www.space.com/apollo-11');
+    expect(text).not.toContain('CC BY-SA');
+  });
 });

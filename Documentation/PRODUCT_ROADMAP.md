@@ -41,7 +41,12 @@ idea animations), the user tweaks it in a live editor, and renders on demand.
 - [x] Script profile: AI reads the script's form (story/list/how-to/news/explainer/opinion/motivational) + each scene's visual intent; adapts guidance, captions, pace; stat + concept cards (`VPOS_ADAPTIVE_PROFILE`)
 - [x] "Swap this visual": scene grid after render, search/alternatives, title-card option, re-renders only that scene (clips are kept; `VPOS_KEEP_CLIPS`)
 - [x] Premium dark UI (aurora backdrop, icon tabs with sliding indicator, animated panels) and eased Ken Burns motion on still images (`VPOS_IMAGE_MOTION`)
-- [ ] Scene-to-scene crossfade transitions (clips are currently concat-copied, so cuts are hard)
+- [x] Fast cutting: long scenes are split into 2-4s shots, each with its own visual (no looping), crossfades between shots, per-shot swap, Pace setting (Auto/Calm/Normal/Fast). Env: `VPOS_SHOTS`, `VPOS_SHOT_FADE`
+- [ ] Crossfades between *scenes* (only between shots of one scene today)
+- [x] "Show the source": Wikipedia-first. Finds the article sentence that backs the narration, films it (camera zoom + highlighter/underline sweep, on-screen CC BY-SA credit), adds it to the description credits. Capped share, never adjacent, only when the sentence really matches. Env: `VPOS_SOURCE_SHOTS`, `VPOS_SOURCE_SHOT_SHARE`, `VPOS_SOURCE_SHOT_MAX`, `VPOS_CHROME_PATH`
+- [x] Web fallback for source shots: public articles via Google (DuckDuckGo when Google shows a CAPTCHA), same sentence matching, zoom + highlighter, credited by host. Env: `VPOS_WEB_SOURCES`
+- [ ] Licensed news API instead of scraping search pages (more reliable than Google markup)
+- [ ] Shots for scenes that use cards (stat/quote/title cards stay a single shot)
 - [ ] Director v3: show `visualQA` / `directorReport` in the UI, vision check for video clips (multiple frames)
 - [x] Cited-quote animation (named attribution only, <=25% of scenes, credits ledger)
 - [x] Topic->script (POST /api/scripts/generate + "Write one from a topic" panel; needs Gemini key)

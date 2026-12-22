@@ -59,7 +59,7 @@ export function useJob() {
     }, POLL_INTERVAL_MS)
   }, [stopPolling])
 
-  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards, customPrompt, nicheId, auto }) => {
+  const startJob = useCallback(async ({ script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards, customPrompt, nicheId, auto, pace }) => {
     setLoading(true)
     setError(null)
     setJob(null)
@@ -75,7 +75,8 @@ export function useJob() {
         allowQuoteCards,
         customPrompt,
         nicheId,
-        auto
+        auto,
+        pace
       })
       setJob(data)
       pollJob(data.id)

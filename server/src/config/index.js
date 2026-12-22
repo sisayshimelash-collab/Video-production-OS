@@ -157,10 +157,13 @@ const config = {
   },
 
   // Feature flags
+  // Source-shot recorder (headless Chrome). Leave chromePath empty to auto-detect.
+  sources: {
+    chromePath: optionalEnv("VPOS_CHROME_PATH", ""),
+    fps: parseInt(optionalEnv("VPOS_SOURCE_FPS", "24"), 10),
+  },
+
   features: {
-    // Article Screenshot System (Phase 1) - 100% FREE!
-    // Searches articles, takes screenshots, adds motion
-    articleScreenshots: optionalEnv("ENABLE_ARTICLE_SCREENSHOTS", "true") === "true",
     // Scene director v2: Gemini looks at each chosen visual and re-picks mismatches.
     // Needs VPOS_GEMINI_API_KEY; costs ~1 small vision call per 6 scenes (+ a few for repairs).
     visionCheck: optionalEnv("VPOS_VISION_CHECK", "true") === "true",
@@ -173,6 +176,16 @@ const config = {
     keepClips: optionalEnv("VPOS_KEEP_CLIPS", "true") === "true",
     // Eased, varied camera motion on still images (instead of static slides).
     imageMotion: optionalEnv("VPOS_IMAGE_MOTION", "true") === "true",
+    // Fast cutting: long scenes are split into short shots, each with its own visual (VPOS_SHOTS=false = one visual per scene).
+    shots: optionalEnv("VPOS_SHOTS", "true") === "true",
+    // "Show the source": film the Wikipedia passage that backs a fact (zoom + highlighter), CC BY-SA credited.
+    sourceShots: optionalEnv("VPOS_SOURCE_SHOTS", "true") === "true",
+    // Also look for the passage in public web articles (Google, falling back to DuckDuckGo) when Wikipedia has none.
+    webSources: optionalEnv("VPOS_WEB_SOURCES", "true") === "true",
+    sourceShotShare: parseFloat(optionalEnv("VPOS_SOURCE_SHOT_SHARE", "0.12")), // max share of scenes
+    sourceShotMax: parseInt(optionalEnv("VPOS_SOURCE_SHOT_MAX", "8"), 10),      // max per video
+    // Crossfade length between shots, seconds (0 = hard cuts).
+    shotFade: parseFloat(optionalEnv("VPOS_SHOT_FADE", "0.2")),
     visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),
   },
 

@@ -355,7 +355,7 @@ router.post('/', async (req, res, next) => {
       nicheData ? nicheData.name : null,
       aiSettings,  // Pass AI settings from niche
       req.userId,  // Pass userId for database persistence
-      { autoMode, autoApprove }
+      { autoMode, autoApprove, pace: ['calm', 'normal', 'fast'].includes(req.body.pace) ? req.body.pace : null }
     );
     
     console.log('✅ jobs.routes.js - Job created:', {
@@ -451,7 +451,7 @@ function swapService(req) {
 router.get('/:id/scenes/:index/alternatives', async (req, res, next) => {
   try {
     assertOwner(jobManager.getJob(req.params.id), req);
-    const out = await swapService(req).listAlternatives(req.params.id, Number(req.params.index), { query: req.query.q });
+    const out = await swapService(req).listAlternatives(req.params.id, Number(req.params.index), { query: req.query.q, shot: req.query.shot });
     res.json(out);
   } catch (err) { next(err); }
 });
@@ -463,7 +463,12 @@ router.get('/:id/scenes/:index/thumb', async (req, res, next) => {
     const scene = (job.scenes || []).find((s) => s.index === Number(req.params.index));
     if (!scene) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Scene not found' } });
     const { getSceneThumbnail } = require('../../services/swap/scene-thumb');
-    const file = await getSceneThumbnail(job.id, scene, logger.child({ jobId: job.id }));
+    // ?shot=k previews one shot of a scene (its own picture) instead of the scene's first visual
+    const shotIx = req.query.shot != null ? Number(req.query.shot) : null;
+    const shot = shotIx != null && Array.isArray(scene.shots) ? scene.shots[shotIx] : null;
+    if (shotIx != null && !shot) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Shot not found' } });
+    const target = shot ? { index: `${scene.index}s${shotIx}`, assets: shot.assets } : scene;
+    const file = await getSceneThumbnail(job.id, target, logger.child({ jobId: job.id }));
     if (!file) return res.status(404).json({ error: { code: 'NO_THUMBNAIL', message: 'This scene has no image file (generated card)' } });
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'private, max-age=300');
@@ -475,7 +480,7 @@ router.post('/:id/scenes/:index/swap', async (req, res, next) => {
   try {
     assertOwner(jobManager.getJob(req.params.id), req);
     const body = req.body || {};
-    const choice = body.mode === 'card' ? { mode: 'card' } : { candidateId: body.candidateId };
+    const choice = body.mode === 'card' ? { mode: 'card' } : { candidateId: body.candidateId, shot: body.shot };
     const out = await swapService(req).swapScene(req.params.id, Number(req.params.index), choice);
     res.status(202).json(out);
   } catch (err) {

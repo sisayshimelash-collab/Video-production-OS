@@ -25,8 +25,8 @@ function CardArt({ asset }) {
  * SceneThumb — authenticated preview of the scene's current visual.
  * `revision` changes after a swap so the image is fetched again.
  */
-export function SceneThumb({ jobId, scene, revision = 0 }) {
-  const asset = scene?.assets?.[0]
+export function SceneThumb({ jobId, scene, shot = null, revision = 0 }) {
+  const asset = (shot != null ? scene?.shots?.[shot]?.assets?.[0] : scene?.assets?.[0])
   const isCard = !asset || asset.type === 'primitive'
   const [url, setUrl] = useState(null)
   const [failed, setFailed] = useState(false)
@@ -35,7 +35,7 @@ export function SceneThumb({ jobId, scene, revision = 0 }) {
     if (isCard) return undefined
     let objectUrl = null
     let cancelled = false
-    api.get(`/jobs/${jobId}/scenes/${scene.index}/thumb`, { responseType: 'blob' })
+    api.get(`/jobs/${jobId}/scenes/${scene.index}/thumb`, { responseType: 'blob', params: shot != null ? { shot } : {} })
       .then(({ data }) => {
         if (cancelled) return
         objectUrl = URL.createObjectURL(data)
@@ -44,7 +44,7 @@ export function SceneThumb({ jobId, scene, revision = 0 }) {
       })
       .catch(() => { if (!cancelled) setFailed(true) })
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl) }
-  }, [jobId, scene?.index, revision, isCard, asset?.localPath])
+  }, [jobId, scene?.index, shot, revision, isCard, asset?.localPath, asset?.providerId])
 
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-zinc-100">

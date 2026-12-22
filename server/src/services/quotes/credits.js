@@ -33,6 +33,15 @@ function buildSourceLedger(scenes, assetAttribution = []) {
       }
     }
   }
+  const sources = [];
+  for (const scene of scenes || []) {
+    const assets = [...(scene.assets || []), ...((scene.shots || []).flatMap((sh) => sh.assets || []))];
+    for (const a of assets) {
+      if ((a.source === 'wikipedia_source' || a.source === 'web_source') && a.sourceUrl && !sources.some((x) => x.url === a.sourceUrl)) {
+        sources.push({ sceneIndex: scene.index, kind: a.source === 'web_source' ? 'web' : 'wikipedia', title: a.title || a.alt || a.host || 'Source', url: a.sourceUrl, license: a.license || null });
+      }
+    }
+  }
   const images = (assetAttribution || []).map((x) => ({
     sceneIndex: x.sceneIndex,
     provider: x.assetProvider || 'wikimedia',
@@ -41,7 +50,7 @@ function buildSourceLedger(scenes, assetAttribution = []) {
     sourceUrl: x.sourceUrl || null,
     text: x.attributionText || null,
   }));
-  return { quotes, images };
+  return { quotes, images, sources };
 }
 
 function formatCredits(ledger) {
@@ -52,6 +61,18 @@ function formatCredits(ledger) {
       const where = [q.context, q.year && !(q.context || '').includes(q.year) ? q.year : null].filter(Boolean).join(', ');
       lines.push(`• \u201C${clip(q.quote, MAX_QUOTE_IN_CREDITS)}\u201D \u2014 ${q.speaker}${where ? ` (${where})` : ''}`);
     }
+  }
+  const wp = (ledger.sources || []).filter((x) => x.kind !== 'web');
+  const web = (ledger.sources || []).filter((x) => x.kind === 'web');
+  if (wp.length) {
+    if (lines.length) lines.push('');
+    lines.push('Sources shown on screen (Wikipedia, text under CC BY-SA 4.0):');
+    for (const x of wp) lines.push(`\u2022 ${x.title} \u2014 ${x.url}`);
+  }
+  if (web.length) {
+    if (lines.length) lines.push('');
+    lines.push('Other sources shown on screen (short excerpts, for commentary):');
+    for (const x of web) lines.push(`\u2022 ${x.title} \u2014 ${x.url}`);
   }
   const seen = new Set();
   const imgLines = [];

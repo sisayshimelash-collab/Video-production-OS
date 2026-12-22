@@ -1104,6 +1104,119 @@ async function renderPrimitiveClip(
 
 // ─── Scene dispatcher ─────────────────────────────────────────────────────────
 
+// ─── One visual for a stretch of time (a whole scene, or one shot of it) ──────
+
+/**
+ * Renders a single photo/clip asset as a SILENT clip of exactly `duration` seconds.
+ * `motionKey` picks the camera move for stills; `shotIndex` > 0 on a re-used clip starts it at a
+ * different point so two shots from one clip do not look identical.
+ */
+async function renderAssetSegment(asset, duration, segPath, motionKey, shotIndex, log, outputWidth, outputHeight, outputFps, modeConfig) {
+  if (asset.type === "video") {
+    const stockDuration = asset.duration || duration;
+    let editOptions = asset.speed || asset.trimStart || asset.trimEnd ? {
+      speed: asset.speed || 1.0,
+      trimStart: asset.trimStart || 0,
+      trimEnd: asset.trimEnd || null
+    } : null;
+    if (!editOptions && asset.reusedForShot && asset.duration && asset.duration > duration + 1) {
+      const room = asset.duration - duration - 0.2;
+      editOptions = { speed: 1.0, trimStart: Math.round(((shotIndex * duration) % room) * 10) / 10, trimEnd: null };
+    }
+    await renderVideoClip(asset.localPath, stockDuration, duration, segPath, log, outputWidth, outputHeight, outputFps, editOptions);
+  } else if (asset.panEffect || (config.features?.imageMotion !== false && !isAiGeneratedAsset(asset))) {
+    // Every real still image moves: eased, varied camera moves (VPOS_IMAGE_MOTION=false for static)
+    await renderMotionImageClip(asset.localPath, duration, segPath, motionKey, log, outputWidth, outputHeight, outputFps, modeConfig);
+  } else {
+    await renderImageClip(asset.localPath, duration, segPath, log, outputWidth, outputHeight, outputFps);
+  }
+}
+
+const SHOT_TRANSITIONS = ["fade", "smoothleft", "fade", "zoomin", "fade", "smoothright"];
+
+/**
+ * Joins shot clips into one scene clip with short crossfades.
+ * Each shot (except the last) was rendered `fade` seconds longer; every crossfade eats exactly that
+ * overlap, so the result is exactly the sum of the planned shot durations (audio stays in sync).
+ */
+async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidth, outputHeight, outputFps, presetKey = 0) {
+  const n = segPaths.length;
+  const total = durations.reduce((a, b) => a + b, 0);
+  const inputs = segPaths.flatMap((p) => ["-i", p]);
+  const filters = [];
+  let label = "[0:v]";
+  let offset = 0;
+  for (let k = 1; k < n; k++) {
+    offset += durations[k - 1];
+    const out = k === n - 1 ? "[vout]" : `[x${k}]`;
+    const tr = SHOT_TRANSITIONS[(presetKey + k) % SHOT_TRANSITIONS.length];
+    filters.push(`${label}[${k}:v]xfade=transition=${tr}:duration=${fade}:offset=${offset.toFixed(3)}${out}`);
+    label = out;
+  }
+  await runFFmpeg([
+    "-y", ...inputs,
+    "-filter_complex", filters.join(";"),
+    "-map", "[vout]", "-an",
+    "-t", String(total),
+    "-r", String(outputFps),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+    outPath,
+  ], log);
+}
+
+/** Hard-cut join (no re-encode) used when crossfades are off or a shot is too short to fade. */
+async function concatShotClips(segPaths, outPath, log) {
+  const listPath = `${outPath}.shots.txt`;
+  fs.writeFileSync(listPath, segPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join("\n"));
+  try {
+    await runFFmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outPath], log);
+  } finally {
+    try { fs.unlinkSync(listPath); } catch { /* ignore */ }
+  }
+}
+
+/** Renders every shot of a scene and joins them into the scene's silent clip. */
+async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig) {
+  const shots = scene.shots;
+  const fadeCfg = Number(config.features?.shotFade);
+  let fade = Number.isFinite(fadeCfg) ? Math.max(0, Math.min(fadeCfg, 0.5)) : 0.2;
+  // a crossfade needs room: skip it when any shot is too short to host one at both ends
+  if (shots.some((s) => s.duration < fade * 2 + 0.4)) fade = 0;
+
+  const segDir = path.dirname(clipPath);
+  const durations = shots.map((x) => x.duration);
+
+  async function attempt(useFade) {
+    const segPaths = [];
+    try {
+      for (let k = 0; k < shots.length; k++) {
+        const asset = shots[k].assets[0];
+        const segPath = path.join(segDir, `clip_${scene.index}_shot${k}.mp4`);
+        if (!asset.localPath || !fs.existsSync(asset.localPath)) {
+          throw new RenderError(`Scene ${scene.index} shot ${k} missing asset file: ${asset.localPath}`);
+        }
+        const dur = shots[k].duration + (useFade > 0 && k < shots.length - 1 ? useFade : 0);
+        await renderAssetSegment(asset, dur, segPath, scene.index * 3 + k, k, log, outputWidth, outputHeight, outputFps, modeConfig);
+        segPaths.push(segPath);
+      }
+      if (useFade > 0) await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index);
+      else await concatShotClips(segPaths, clipPath, log);
+    } finally {
+      for (const p of segPaths) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
+    }
+  }
+
+  try {
+    await attempt(fade);
+  } catch (err) {
+    if (!(fade > 0)) throw err;
+    log.warn({ sceneIndex: scene.index, err: err.message }, "Crossfade render failed - retrying with hard cuts");
+    fade = 0;
+    await attempt(0);
+  }
+  log.info({ sceneIndex: scene.index, shots: shots.length, fade }, "Scene rendered as multiple shots");
+}
+
 /**
  * Renders a single scene as SILENT video using actualDuration from audio.
  *
@@ -1159,6 +1272,13 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
     return;
   }
 
+  // ── Several shots (fast cutting): each shot has its own visual ─────────────
+  if (config.features?.shots !== false && Array.isArray(scene.shots) && scene.shots.length > 1
+      && scene.shots.every((sh) => sh.assets && sh.assets[0] && sh.assets[0].localPath && sh.assets[0].type !== "primitive")) {
+    await renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+    return;
+  }
+
   // ── Stock / image asset ─────────────────────────────────────────────────── 
   if (!fs.existsSync(asset.localPath)) {
     throw new RenderError(
@@ -1171,52 +1291,7 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
     "Rendering scene clip (silent)",
   );
 
-  if (asset.type === "video") {
-    const stockDuration = asset.duration || videoDuration;
-    
-    // Extract video editing options for custom videos
-    const editOptions = asset.speed || asset.trimStart || asset.trimEnd ? {
-      speed: asset.speed || 1.0,
-      trimStart: asset.trimStart || 0,
-      trimEnd: asset.trimEnd || null
-    } : null;
-    
-    await renderVideoClip(
-      asset.localPath,
-      stockDuration,
-      videoDuration,
-      clipPath,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-      editOptions  // Pass editing options
-    );
-  } else if (asset.panEffect || (config.features?.imageMotion !== false && !isAiGeneratedAsset(asset))) {
-    // Every real still image moves: eased, varied camera moves (VPOS_IMAGE_MOTION=false for static)
-    await renderMotionImageClip(
-      asset.localPath,
-      videoDuration,
-      clipPath,
-      scene.index,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-      modeConfig,
-    );
-  } else {
-    // Standard stock image — static with scale/pad
-    await renderImageClip(
-      asset.localPath,
-      videoDuration,
-      clipPath,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-    );
-  }
+  await renderAssetSegment(asset, videoDuration, clipPath, scene.index, 0, log, outputWidth, outputHeight, outputFps, modeConfig);
 
   log.info({ sceneIndex: scene.index, clipPath }, "Scene clip done (silent)");
 }
@@ -1649,4 +1724,4 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
   return outputPath;
 }
 
-module.exports = { renderVideo, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };
+module.exports = { renderVideo, renderShotsClip, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };

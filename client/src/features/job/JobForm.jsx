@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { PaceSelector } from './PaceSelector'
 import api, { fetchNiches } from '../../lib/api'
 import { VoicePicker } from '../voices/VoicePicker'
 import { TopicToScript } from './TopicToScript'
@@ -101,6 +102,7 @@ const TTS_PROVIDERS = [
 export function JobForm({ onSubmit, disabled }) {
   const [script, setScript]         = useState('')
   const [voicePick, setVoicePick]   = useState({ provider: null, voice: null }) // zero-config voice choice (null = AI picks)
+  const [pace, setPace]             = useState(null) // null = follow the style preset
   const [autoMode, setAutoMode]     = useState(true) // zero-config: AI chooses niche/voice/style from the script
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
@@ -175,6 +177,7 @@ export function JobForm({ onSubmit, disabled }) {
         const autoJob = { script: trimmed, auto: true }
         if (voicePick.provider) autoJob.ttsProvider = voicePick.provider
         if (voicePick.voice) autoJob.voiceModel = voicePick.voice
+        if (pace) autoJob.pace = pace
         onSubmit(autoJob)
         return
       }
@@ -186,7 +189,8 @@ export function JobForm({ onSubmit, disabled }) {
         useWikimedia, 
         allowQuoteCards,
         customPrompt: selectedNicheId === 'custom' && useCustomPrompt ? customPrompt.trim() : null,
-        nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null
+        nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null,
+        ...(pace ? { pace } : {}),
       }
       
       console.log('🚀 JobForm - Submitting job with data:', {
@@ -264,6 +268,8 @@ export function JobForm({ onSubmit, disabled }) {
       {autoMode && (
         <VoicePicker value={voicePick} onChange={setVoicePick} disabled={disabled} />
       )}
+
+      <PaceSelector value={pace} onChange={setPace} disabled={disabled} />
 
       {!autoMode && (<>
       {/* Niche/Channel Selector */}

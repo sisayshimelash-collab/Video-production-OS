@@ -21,6 +21,7 @@ const { selectMusicForJob } = require("../services/music/music-selector.service"
 const { assignVoicesToScenes } = require("../services/voice/voice-assignment.service");
 const voicePoolModel = require("../models/voice-pool.model");
 const aiGeneration = require("../services/image-gen/ai-generation.service"); // NEW: AI image generation
+const { paceToShotSeconds } = require("../services/shots/shot-planner");
 const { generateCreativeBrief } = require("../services/brief/creative-brief.service");
 const { defaultFishVoice } = require("../services/voice/voice-catalog");
 const { buildCredits } = require("../services/quotes/credits");
@@ -609,6 +610,7 @@ async function runPipeline(jobId) {
         'Fetching stock assets for all scenes'
       );
 
+      const currentJobForPace = jobManager.getJob(jobId) || initialJob;
       const assetsFromStock = await fetchAllSceneAssets(
         scenesWithAudio,
         jobId,
@@ -617,6 +619,7 @@ async function runPipeline(jobId) {
         modeConfig,
         initialJob.useWikimedia,
         initialJob.allowQuoteCards,
+        { shotSeconds: paceToShotSeconds(currentJobForPace.pace || (currentJobForPace.brief && currentJobForPace.brief.pace)) },
       );
 
       scenesWithAssets = assetsFromStock;

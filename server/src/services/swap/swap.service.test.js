@@ -132,3 +132,55 @@ describe('swapScene', () => {
     await expect(svc.swapScene('j1', 0, { mode: 'card' })).resolves.toMatchObject({ started: true });
   });
 });
+
+describe('swapping one shot of a fast-cut scene', () => {
+  function withShots() {
+    const h = setup();
+    h.state.job.scenes[0].shots = [
+      { index: 0, start: 0, end: 3, duration: 3, assets: [h.state.job.scenes[0].assets[0]] },
+      { index: 1, start: 3, end: 6, duration: 3, assets: [{ type: 'image', provider: 'pexels', providerId: 'S1', localPath: '/s1.jpg', shotQuery: 'roman forum' }] },
+      { index: 2, start: 6, end: 9, duration: 3, assets: [{ type: 'image', provider: 'pexels', providerId: 'S2', localPath: '/s2.jpg' }] },
+    ];
+    return h;
+  }
+
+  it('searches with the shot idea and excludes every visual of every shot', async () => {
+    const { svc, deps } = withShots();
+    await svc.listAlternatives('j1', 0, { shot: 1 });
+    const o = deps.findAlternativeCandidates.mock.calls[0][1];
+    expect(o.query).toBe('roman forum');
+    expect([...o.excludeKeys].sort()).toEqual(['pexels:A', 'pexels:B', 'pexels:S1', 'pexels:S2']);
+  });
+
+  it('replaces only that shot and keeps the others', async () => {
+    const { svc, state } = withShots();
+    const { candidates } = await svc.listAlternatives('j1', 0, { shot: 1 });
+    await svc.swapScene('j1', 0, { candidateId: candidates[0].id, shot: 1 });
+    await settle(state, (j) => j.swap.status === 'done');
+    const shots = state.job.scenes[0].shots;
+    expect(shots).toHaveLength(3);
+    expect(shots[1].assets[0]).toMatchObject({ providerId: 'C', source: 'user_swap', shotQuery: 'roman forum' });
+    expect(shots[0].assets[0].providerId).toBe('A');
+    expect(shots[2].assets[0].providerId).toBe('S2');
+    expect(state.job.swap.shot).toBe(1);
+  });
+
+  it('candidates for one shot cannot be used for another', async () => {
+    const { svc } = withShots();
+    const { candidates } = await svc.listAlternatives('j1', 0, { shot: 1 });
+    await expect(svc.swapScene('j1', 0, { candidateId: candidates[0].id, shot: 2 })).rejects.toThrow(/expired/);
+  });
+
+  it('rejects a shot that does not exist', async () => {
+    const { svc } = withShots();
+    await expect(svc.listAlternatives('j1', 0, { shot: 9 })).rejects.toThrow(/Shot 9/);
+  });
+
+  it('a title card replaces the whole scene and drops its shots', async () => {
+    const { svc, state } = withShots();
+    await svc.swapScene('j1', 0, { mode: 'card', shot: 1 });
+    await settle(state, (j) => j.swap.status === 'done');
+    expect(state.job.scenes[0].shots).toBeUndefined();
+    expect(state.job.scenes[0].assets[0].type).toBe('primitive');
+  });
+});

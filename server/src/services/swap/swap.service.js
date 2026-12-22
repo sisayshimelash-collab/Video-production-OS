@@ -37,7 +37,7 @@ function createSwapService(deps) {
   const cache = new Map(); // `${jobId}:${sceneIndex}` -> { at, candidates: Map(id -> candidate), query }
   const busy = new Set();  // jobIds currently swapping
 
-  const keyOf = (jobId, sceneIndex) => `${jobId}:${sceneIndex}`;
+  const keyOf = (jobId, sceneIndex, shot = null) => `${jobId}:${sceneIndex}${shot == null ? '' : `:s${shot}`}`;
   const gc = () => { for (const [k, v] of cache) if (now() - v.at > CACHE_TTL_MS) cache.delete(k); };
 
   function loadScene(jobId, sceneIndex) {
@@ -48,6 +48,16 @@ function createSwapService(deps) {
     return { job, pos, scene: job.scenes[pos] };
   }
 
+  /** Shot index to act on, or null for the whole scene. Only scenes that really have that shot qualify. */
+  function normShot(scene, shot) {
+    if (shot == null || shot === '') return null;
+    const k = Number(shot);
+    if (!Number.isInteger(k) || !Array.isArray(scene.shots) || k < 0 || k >= scene.shots.length) {
+      throw new ValidationError(`Shot ${shot} not found in scene ${scene.index}`);
+    }
+    return k;
+  }
+
   const keyForAsset = (a) => (a && a.provider && a.providerId ? `${a.provider}:${a.providerId}` : null);
 
   /** Public view of a candidate (no server-side details beyond what the browser needs to preview it). */
@@ -56,21 +66,27 @@ function createSwapService(deps) {
     width: c.width || null, height: c.height || null, duration: c.duration || null, attribution: c.attribution || null,
   });
 
-  async function listAlternatives(jobId, sceneIndex, { query = null } = {}) {
+  async function listAlternatives(jobId, sceneIndex, { query = null, shot = null } = {}) {
     gc();
     const { job, scene } = loadScene(jobId, sceneIndex);
+    const shotIx = normShot(scene, shot);
     const q = typeof query === 'string' && query.trim() ? query.trim().slice(0, MAX_QUERY_CHARS) : null;
     const exclude = new Set();
-    for (const s of job.scenes) for (const a of s.assets || []) { const k = keyForAsset(a); if (k) exclude.add(k); }
+    for (const s of job.scenes) {
+      for (const a of s.assets || []) { const k = keyForAsset(a); if (k) exclude.add(k); }
+      for (const sh of s.shots || []) for (const a of sh.assets || []) { const k = keyForAsset(a); if (k) exclude.add(k); }
+    }
     for (const k of scene.swapHistory || []) exclude.add(k);
 
+    // a shot searches with the idea it was built from, unless the user typed something
+    const shotQuery = shotIx != null && scene.shots[shotIx].assets[0] ? scene.shots[shotIx].assets[0].shotQuery : null;
     const found = await findAlternativeCandidates(scene, {
-      query: q, useWikimedia: job.useWikimedia !== false, excludeKeys: exclude,
+      query: q || shotQuery || null, useWikimedia: job.useWikimedia !== false, excludeKeys: exclude,
       log: logger.child ? logger.child({ jobId, sceneIndex }) : logger,
     });
     const map = new Map();
     for (const c of found) map.set(crypto.randomBytes(6).toString('hex'), c);
-    cache.set(keyOf(jobId, sceneIndex), { at: now(), candidates: map, query: q });
+    cache.set(keyOf(jobId, sceneIndex, shotIx), { at: now(), candidates: map, query: q });
     return { query: q, candidates: [...map].map(([id, c]) => publicView(id, c)) };
   }
 
@@ -81,23 +97,25 @@ function createSwapService(deps) {
   async function swapScene(jobId, sceneIndex, choice = {}) {
     gc();
     const { scene } = loadScene(jobId, sceneIndex); // throws if not COMPLETE / no such scene
+    // a title card always replaces the whole scene; a photo/clip replaces just the chosen shot
+    const shotIx = choice.mode === 'card' ? null : normShot(scene, choice.shot);
     if (busy.has(jobId)) throw Object.assign(new ValidationError('A swap is already in progress for this video'), { code: 'SWAP_BUSY' });
 
     let picked = null;
     if (choice.mode !== 'card') {
-      const entry = cache.get(keyOf(jobId, sceneIndex));
+      const entry = cache.get(keyOf(jobId, sceneIndex, shotIx));
       picked = entry && entry.candidates.get(String(choice.candidateId || ''));
       if (!picked) throw new ValidationError('That option has expired - load the alternatives again');
     }
 
     busy.add(jobId);
-    jobManager.updateJob(jobId, { swap: { status: 'working', sceneIndex, startedAt: new Date().toISOString(), error: null } });
+    jobManager.updateJob(jobId, { swap: { status: 'working', sceneIndex, shot: shotIx, startedAt: new Date().toISOString(), error: null } });
     // fire and forget: failures are reported through job.swap
-    run(jobId, sceneIndex, picked, choice.mode === 'card').catch(() => {});
+    run(jobId, sceneIndex, picked, choice.mode === 'card', shotIx).catch(() => {});
     return { started: true, sceneTitle: scene.text ? String(scene.text).slice(0, 60) : null };
   }
 
-  async function run(jobId, sceneIndex, candidate, asCard) {
+  async function run(jobId, sceneIndex, candidate, asCard, shotIx = null) {
     const log = logger.child ? logger.child({ jobId, sceneIndex, swap: true }) : logger;
     try {
       const { job, pos, scene } = loadScene(jobId, sceneIndex);
@@ -105,14 +123,29 @@ function createSwapService(deps) {
         ? buildTextCardAsset(scene, 'user_swap')
         : await downloadCandidateAsset(scene, candidate, jobId, log, 'swap');
 
-      const newScene = {
-        ...scene,
-        assets: [asset],
-        captionsEnabled: scene.captionsEnabled === false && scene.assets?.[0]?.primitive === 'cited_quote' ? true : scene.captionsEnabled,
-        visualQA: { status: 'user_swapped', score: null },
-        swapHistory: [...(scene.swapHistory || []), keyForAsset(scene.assets && scene.assets[0])].filter(Boolean),
-        swapCount: (scene.swapCount || 0) + 1,
-      };
+      let newScene;
+      if (shotIx != null) {
+        // replace one shot's picture; the scene's own narration/captions/other shots stay as they are
+        const shots = scene.shots.map((sh, i) => (i === shotIx ? { ...sh, assets: [{ ...asset, shotQuery: sh.assets[0] && sh.assets[0].shotQuery }] } : sh));
+        const replaced = scene.shots[shotIx].assets[0];
+        newScene = {
+          ...scene,
+          shots,
+          assets: shotIx === 0 ? [shots[0].assets[0]] : scene.assets,
+          swapHistory: [...(scene.swapHistory || []), keyForAsset(replaced)].filter(Boolean),
+          swapCount: (scene.swapCount || 0) + 1,
+        };
+      } else {
+        newScene = {
+          ...scene,
+          assets: [asset],
+          shots: undefined, // whole scene replaced: it is a single visual (or card) again
+          captionsEnabled: scene.captionsEnabled === false && scene.assets?.[0]?.primitive === 'cited_quote' ? true : scene.captionsEnabled,
+          visualQA: { status: 'user_swapped', score: null },
+          swapHistory: [...(scene.swapHistory || []), keyForAsset(scene.assets && scene.assets[0])].filter(Boolean),
+          swapCount: (scene.swapCount || 0) + 1,
+        };
+      }
       const scenes = job.scenes.slice();
       scenes[pos] = newScene;
 
@@ -131,14 +164,14 @@ function createSwapService(deps) {
         scenes,
         outputPath: finalPath,
         videoRevision: (job.videoRevision || 0) + 1,
-        swap: { status: 'done', sceneIndex, finishedAt: new Date().toISOString(), error: null },
+        swap: { status: 'done', sceneIndex, shot: shotIx, finishedAt: new Date().toISOString(), error: null },
       });
-      cache.delete(keyOf(jobId, sceneIndex));
+      for (const k of [...cache.keys()]) if (k.startsWith(`${jobId}:${sceneIndex}`)) cache.delete(k);
       log.info('Scene visual swapped');
     } catch (err) {
       log.warn({ err: err.message }, 'Swap failed');
       try {
-        jobManager.updateJob(jobId, { swap: { status: 'failed', sceneIndex, error: String(err.message).slice(0, 200), finishedAt: new Date().toISOString() } });
+        jobManager.updateJob(jobId, { swap: { status: 'failed', sceneIndex, shot: shotIx, error: String(err.message).slice(0, 200), finishedAt: new Date().toISOString() } });
       } catch { /* job vanished */ }
     } finally {
       busy.delete(jobId);

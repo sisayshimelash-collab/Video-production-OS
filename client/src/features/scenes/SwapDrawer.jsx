@@ -45,7 +45,7 @@ function Candidate({ c, selected, onSelect }) {
  * SwapDrawer — pick a different visual for one scene.
  * The server remembers the candidates it found; only an opaque id is sent back to choose one.
  */
-export function SwapDrawer({ job, scene, onClose, onStarted }) {
+export function SwapDrawer({ job, scene, shot = null, onClose, onStarted }) {
   const [query, setQuery] = useState('')
   const [items, setItems] = useState(null)       // null = loading
   const [error, setError] = useState(null)
@@ -54,13 +54,13 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
 
   const fetchCandidates = useCallback(async (q) => {
     try {
-      const { data } = await api.get(`/jobs/${job.id}/scenes/${scene.index}/alternatives`, { params: q ? { q } : {}, timeout: 60000 })
+      const { data } = await api.get(`/jobs/${job.id}/scenes/${scene.index}/alternatives`, { params: { ...(q ? { q } : {}), ...(shot != null ? { shot } : {}) }, timeout: 60000 })
       setItems(data.candidates)
     } catch (err) {
       setItems([])
       setError(errMsg(err, 'Could not load alternatives.'))
     }
-  }, [job.id, scene.index])
+  }, [job.id, scene.index, shot])
 
   const load = useCallback((q) => {
     setItems(null)
@@ -71,11 +71,11 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
 
   useEffect(() => {
     let cancelled = false
-    api.get(`/jobs/${job.id}/scenes/${scene.index}/alternatives`, { timeout: 60000 })
+    api.get(`/jobs/${job.id}/scenes/${scene.index}/alternatives`, { params: shot != null ? { shot } : {}, timeout: 60000 })
       .then(({ data }) => { if (!cancelled) setItems(data.candidates) })
       .catch((err) => { if (!cancelled) { setItems([]); setError(errMsg(err, 'Could not load alternatives.')) } })
     return () => { cancelled = true }
-  }, [job.id, scene.index])
+  }, [job.id, scene.index, shot])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -87,7 +87,7 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
     setBusy(true)
     setError(null)
     try {
-      await api.post(`/jobs/${job.id}/scenes/${scene.index}/swap`, body)
+      await api.post(`/jobs/${job.id}/scenes/${scene.index}/swap`, shot != null && !body.mode ? { ...body, shot } : body)
       onStarted()
     } catch (err) {
       setError(errMsg(err, 'Could not start the swap.'))
@@ -95,14 +95,14 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
     }
   }
 
-  const asset = scene.assets?.[0]
+  const asset = shot != null ? scene.shots?.[shot]?.assets?.[0] : scene.assets?.[0]
   return createPortal(
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={`Change visual for scene ${scene.index + 1}`}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm vp-pop" onClick={onClose} />
       <aside className="absolute right-0 top-0 flex h-full w-full max-w-xl flex-col border-l border-zinc-200 bg-white shadow-2xl vp-drawer">
         <header className="flex items-start justify-between gap-4 border-b border-zinc-200 p-5">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-400">Scene {scene.index + 1}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-400">Scene {scene.index + 1}{shot != null ? ` · shot ${shot + 1}` : ''}</p>
             <h3 className="mt-1 text-lg font-semibold text-zinc-900">Change this visual</h3>
             <p className="mt-1 line-clamp-2 text-xs text-zinc-500">{scene.text}</p>
           </div>
@@ -111,7 +111,7 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
 
         <div className="flex gap-3 border-b border-zinc-200 p-5">
           <div className="w-32 shrink-0">
-            <SceneThumb jobId={job.id} scene={scene} revision={job.videoRevision || 0} />
+            <SceneThumb jobId={job.id} scene={scene} shot={shot} revision={job.videoRevision || 0} />
             <p className="mt-1.5 text-[10px] text-zinc-500">Now: {sourceLabel(asset)}</p>
           </div>
           <form className="flex-1" onSubmit={(e) => { e.preventDefault(); load(query.trim()) }}>
@@ -158,7 +158,7 @@ export function SwapDrawer({ job, scene, onClose, onStarted }) {
 
         <footer className="flex items-center justify-between gap-3 border-t border-zinc-200 p-5">
           <button onClick={() => submit({ mode: 'card' })} disabled={busy} className="vp-btn vp-btn-ghost vp-btn-sm">
-            <Type size={14} /> Use a title card
+            <Type size={14} /> {shot != null ? 'Title card for whole scene' : 'Use a title card'}
           </button>
           <button onClick={() => submit({ candidateId: selected })} disabled={busy || !selected} className="vp-btn vp-btn-primary">
             {busy ? 'Starting…' : 'Use this visual'}
