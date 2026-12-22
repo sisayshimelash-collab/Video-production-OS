@@ -113,8 +113,14 @@ function estimateDuration(text) {
  * @param {number} maxWords
  * @returns {string[]}
  */
+/** Sentences of a text; a "." inside a number (2.9), after an initial (J. R.) or an abbreviation is not an end. */
+function sentencesOf(text) {
+  const guarded = String(text).replace(/(\d)\.(?=\d)/g, '$1\u0001').replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|etc|Prof|No)\./g, '$1\u0001').replace(/\b([A-Z])\.(?=\s*[A-Z])/g, '$1\u0001');
+  return (guarded.match(/[^.!?]+[.!?]+/g) || [guarded]).map((x) => x.replace(/\u0001/g, '.'));
+}
+
 function splitLongText(text, maxWords) {
-  const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+  const sentences = sentencesOf(text);
   const chunks = [];
   let current = '';
 
@@ -183,7 +189,7 @@ function splitByParagraphs(script) {
  * @returns {string[]}
  */
 function splitBySentenceGroups(script, sentencesPerScene = 3) {
-  const sentences = script.match(/[^.!?]+[.!?]+/g) || [script];
+  const sentences = sentencesOf(script);
   const chunks = [];
 
   for (let i = 0; i < sentences.length; i += sentencesPerScene) {

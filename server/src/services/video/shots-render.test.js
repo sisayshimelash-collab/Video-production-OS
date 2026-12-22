@@ -69,4 +69,12 @@ describeIf('renderShotsClip', () => {
     const fx = require('../editing/shot-effects');
     for (const f of [{ punch: 0.1 }, { shake: 1 }, { flash: 0.35 }]) expect(fx.fxFilter(f, 640, 360)).toContain('setsar=1');
   }, 180000);
+
+  it('survives a shot whose picture file is missing by reusing a neighbour (no black scene)', async () => {
+    const sc = mk([2.5, 2.5, 2.5]);
+    sc.shots[1].assets[0].localPath = path.join(dir, 'gone.jpg');
+    const out = path.join(dir, 'missing.mp4');
+    await renderShotsClip(sc, out, log, 640, 360, 30, null);
+    expect(Math.abs(dur(out) - 7.5)).toBeLessThan(0.15);
+  }, 120000);
 });

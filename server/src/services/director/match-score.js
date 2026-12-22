@@ -241,13 +241,13 @@ async function matchReview(scenes, ctx) {
       .filter(Boolean).map((q) => String(q).toLowerCase()))].slice(0, u.band === 'ok' ? 1 : 2);
     let best = null;
 
-    for (const q of queries) {
+    for (const [qi, q] of queries.entries()) {
       let cands = [];
       try { cands = await ctx.searchCandidates(q, u.pseudo); } catch { cands = []; }
       const next = rankCandidates(cands, u.pseudo).find((c) => { const k = `${c.provider}:${c.providerId}`; return k !== u.key && !usedIds.has(k); });
       if (!next) continue;
       let asset = null;
-      try { asset = await ctx.downloadCandidate(next, scene, `m${scene.index}_${u.unit.shot == null ? 'x' : u.unit.shot}`); } catch { asset = null; }
+      try { asset = await ctx.downloadCandidate(next, scene, `m${scene.index}_${u.unit.shot == null ? 'x' : u.unit.shot}_${qi}`); } catch { asset = null; }
       if (!asset || !usable(asset.localPath)) continue;
       usedIds.add(`${asset.provider}:${asset.providerId}`);
 
@@ -269,8 +269,10 @@ async function matchReview(scenes, ctx) {
       const ns = combine({ text: nt, look: nl, quality: nq });
       // with a model: it must have looked; keyless: only trust a strong text fit
       const trusted = nl != null || (!apiKey && nt != null && nt >= 60);
-      if (trusted && (!best || ns > best.score)) best = { asset, score: ns, text: nt, look: nl, quality: nq, query: q };
-      else { try { fs.unlinkSync(asset.localPath); } catch { /* ignore */ } }
+      if (trusted && (!best || ns > best.score)) {
+        if (best) { try { fs.unlinkSync(best.asset.localPath); } catch { /* ignore */ } }
+        best = { asset, score: ns, text: nt, look: nl, quality: nq, query: q };
+      } else { try { fs.unlinkSync(asset.localPath); } catch { /* ignore */ } }
       if (best && best.score >= T.ideal) break;
     }
     if (canSearch) budget -= 1; // budget counts units worked on, not queries

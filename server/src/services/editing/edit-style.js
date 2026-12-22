@@ -15,6 +15,7 @@
 
 const STYLES = {
   documentary: {
+    captions: 'impact',
     id: 'documentary', label: 'Punchy documentary',
     shotScale: 0.9,                                 // x the pace's seconds-per-shot
     hook: { seconds: 4, shot: 1.3 },                // opening burst
@@ -25,6 +26,7 @@ const STYLES = {
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 1, sceneWhooshShare: 0.35 },
   },
   kinetic: {
+    captions: 'impact',
     id: 'kinetic', label: 'Kinetic (shorts)',
     shotScale: 0.7,
     hook: { seconds: 3, shot: 0.9 },
@@ -35,6 +37,7 @@ const STYLES = {
     sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 1, sceneWhooshShare: 0.7 },
   },
   cinematic: {
+    captions: 'classic',
     id: 'cinematic', label: 'Cinematic',
     shotScale: 1.25,
     hook: { seconds: 0, shot: 0 },
@@ -45,6 +48,7 @@ const STYLES = {
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 0.6, sceneWhooshShare: 0.15 },
   },
   calm: {
+    captions: 'classic',
     id: 'calm', label: 'Calm',
     shotScale: 1.35,
     hook: { seconds: 0, shot: 0 },

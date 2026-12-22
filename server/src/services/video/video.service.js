@@ -1207,6 +1207,16 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
 
   const segDir = path.dirname(clipPath);
   const durations = shots.map((x) => x.duration);
+  // a shot whose picture file has gone missing borrows a neighbour's picture instead of blacking out the scene
+  const okAsset = (a) => a && a.localPath && fs.existsSync(a.localPath);
+  const firstOk = shots.map((x) => x.assets[0]).find(okAsset);
+  if (!firstOk) throw new RenderError(`Scene ${scene.index}: no shot has a usable picture`);
+  shots.forEach((x, k) => {
+    if (okAsset(x.assets[0])) return;
+    log.warn({ sceneIndex: scene.index, shot: k, missing: x.assets[0] && x.assets[0].localPath }, "Shot picture missing - reusing a neighbour");
+    const near = [shots[k - 1], shots[k + 1]].filter(Boolean).map((y) => y.assets[0]).find(okAsset) || firstOk;
+    x.assets = [{ ...near, reusedForShot: true }];
+  });
 
   async function attempt(useFade) {
     const segPaths = [];

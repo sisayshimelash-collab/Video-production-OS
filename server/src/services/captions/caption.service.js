@@ -21,7 +21,7 @@ const { escapeFilterPath, getCaptionFontFamily } = require('../video/font.helper
  * Otherwise timings are ESTIMATED from word length across `actualDuration`.
  */
 
-const STYLES = ['classic', 'karaoke', 'pop'];
+const STYLES = ['classic', 'karaoke', 'pop', 'impact'];
 
 // ─── Timing ───────────────────────────────────────────────────────────────────
 
@@ -168,19 +168,22 @@ function buildAss(words, opts = {}) {
     linesPerScene = 2,
   } = opts;
 
+  const impact = style === 'impact';
+  const portrait = height > width;
   const scale = Math.min(width, height) / 1080;
-  const size = Math.round(fontSize * scale);
-  const alignment = placement === 'top' ? 8 : placement === 'center' ? 5 : 2;
-  const marginV = Math.round(height * (placement === 'center' ? 0 : 0.08));
+  // impact: big, heavy, upper-case words that pop - sized up for phones
+  const size = Math.round(fontSize * scale * (impact ? (portrait ? 1.55 : 1.3) : 1));
+  const alignment = placement === 'top' ? 8 : placement === 'center' && !impact ? 5 : 2;
+  const marginV = Math.round(height * (impact && placement !== 'top' ? (portrait ? 0.24 : 0.1) : placement === 'center' ? 0 : 0.08));
   const marginH = Math.round(width * 0.06);
   const bold = fontWeight === 'bold' ? -1 : 0;
   const primary = toAssColour(textColor);
   const accent = toAssColour(accentColor, '#F59E0B');
-  const boxed = backgroundColor && !/@0(\.0+)?$/.test(String(backgroundColor));
+  const boxed = !impact && backgroundColor && !/@0(\.0+)?$/.test(String(backgroundColor));
   // BorderStyle 3 = opaque box using OutlineColour; 1 = outline + shadow.
   const borderStyle = boxed ? 3 : 1;
   const outlineColour = boxed ? toAssColour(backgroundColor) : toAssColour('black');
-  const outline = boxed ? Math.round(10 * scale) : Math.max(2, Math.round(4 * scale));
+  const outline = boxed ? Math.round(10 * scale) : Math.max(2, Math.round((impact ? 8 : 4) * scale));
 
   // karaoke: Primary = highlight (already spoken), Secondary = not yet spoken
   const isKaraoke = style === 'karaoke';
@@ -197,14 +200,14 @@ function buildAss(words, opts = {}) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${getCaptionFontFamily()},${size},${stylePrimary},${styleSecondary},${outlineColour},&H64000000,${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${boxed ? 0 : 2},${alignment},${marginH},${marginH},${marginV},1`,
+    `Style: Default,${getCaptionFontFamily()},${size},${stylePrimary},${styleSecondary},${outlineColour},&H64000000,${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${boxed ? 0 : impact ? 4 : 2},${alignment},${marginH},${marginH},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
 
   const maxChars = Math.max(12, Math.min(maxCharsPerLine * Math.max(1, linesPerScene), 60));
-  const chunks = chunkWords(words, { maxWords: 7, maxChars: Math.min(maxChars, 36) });
+  const chunks = impact ? chunkWords(words, { maxWords: 3, maxChars: portrait ? 15 : 22 }) : chunkWords(words, { maxWords: 7, maxChars: Math.min(maxChars, 36) });
   const lines = [];
   const dlg = (start, end, text) =>
     lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Default,,0,0,0,,${text}`);
@@ -227,12 +230,12 @@ function buildAss(words, opts = {}) {
         })
         .join(' ');
       dlg(cStart, cEnd, `{\\fad(80,60)}${text}`);
-    } else if (style === 'pop') {
+    } else if (style === 'pop' || impact) {
       chunk.forEach((cur, wi) => {
         const wEnd = wi < chunk.length - 1 ? chunk[wi + 1].start : cEnd;
         const text = chunk
           .map((w, i) => {
-            const t = escapeAssText(w.text);
+            const t = escapeAssText(impact ? w.text.toUpperCase() : w.text);
             return i === wi
               ? `{\\c${accent}\\fscx80\\fscy80\\t(0,90,\\fscx118\\fscy118)\\t(90,160,\\fscx105\\fscy105)}${t}{\\r}`
               : t;

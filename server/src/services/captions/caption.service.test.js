@@ -175,3 +175,17 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
     expect(fs.statSync(clip).size).toBe(before);
   });
 });
+
+describe('impact caption style', () => {
+  it('is upper-case, short phrases, bigger and set above the bottom edge', () => {
+    const { buildAss } = require('./caption.service');
+    const words = 'in nineteen sixty nine a man walked on the moon'.split(' ').map((t, i) => ({ text: t, start: i * 0.4, end: i * 0.4 + 0.35 }));
+    const ass = buildAss(words, { style: 'impact', width: 1080, height: 1920, fontSize: 72 });
+    expect(ass).toContain('NINETEEN');
+    expect(ass).not.toMatch(/Dialogue:.*,[^{}]*\bnineteen\b/);
+    const size = Number(ass.match(/Style: Default,[^,]*,(\d+),/)[1]);
+    expect(size).toBeGreaterThan(100);
+    const dialogs = ass.split('\n').filter((l) => l.startsWith('Dialogue'));
+    expect(dialogs.length).toBeGreaterThanOrEqual(words.length);
+  });
+});

@@ -53,6 +53,7 @@ function planShotEffects(scenes, style) {
   if (!style) return summary;
   scenes.forEach((scene, si) => {
     scene.sfxStyle = style.sfx || null; // sound design reads this at render time
+    if (style.captions && !scene.captionStyleLocked) scene.captionStyle = style.captions;
     const shots = scene.shots;
     if (!Array.isArray(shots) || shots.length < 2) return;
     const energy = scene.energy || 'normal';
