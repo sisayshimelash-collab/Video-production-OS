@@ -22,6 +22,7 @@ const STYLES = {
     transitions: { cutShare: 0.55, punchyShare: 0.18, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'wipeleft', 'circleopen', 'radial'], softDur: 0.22, punchyDur: 0.28, cutDur: 0.04 },
     fx: { punchInShare: 0.35, shakeShare: 0.1, flashShare: 0.08, grain: false, vignette: true },
     motion3d: { photo3dShare: 0.18, stat3d: true, kineticHook: false },
+    sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 1, sceneWhooshShare: 0.35 },
   },
   kinetic: {
     id: 'kinetic', label: 'Kinetic (shorts)',
@@ -31,6 +32,7 @@ const STYLES = {
     transitions: { cutShare: 0.35, punchyShare: 0.4, soft: ['fade', 'smoothleft'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'slideright', 'wipeleft', 'circleopen', 'radial', 'pixelize', 'hblur'], softDur: 0.18, punchyDur: 0.24, cutDur: 0.04 },
     fx: { punchInShare: 0.55, shakeShare: 0.18, flashShare: 0.15, grain: false, vignette: true },
     motion3d: { photo3dShare: 0.3, stat3d: true, kineticHook: true },
+    sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 1, sceneWhooshShare: 0.7 },
   },
   cinematic: {
     id: 'cinematic', label: 'Cinematic',
@@ -40,6 +42,7 @@ const STYLES = {
     transitions: { cutShare: 0.25, punchyShare: 0.03, soft: ['fade', 'fadeblack', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite'], softDur: 0.45, punchyDur: 0.35, cutDur: 0.04 },
     fx: { punchInShare: 0.1, shakeShare: 0, flashShare: 0, grain: true, vignette: true },
     motion3d: { photo3dShare: 0.08, stat3d: true, kineticHook: false },
+    sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 0.6, sceneWhooshShare: 0.15 },
   },
   calm: {
     id: 'calm', label: 'Calm',
@@ -49,6 +52,7 @@ const STYLES = {
     transitions: { cutShare: 0.1, punchyShare: 0, soft: ['fade', 'smoothleft'], punchy: ['fade'], softDur: 0.4, punchyDur: 0.4, cutDur: 0.04 },
     fx: { punchInShare: 0, shakeShare: 0, flashShare: 0, grain: false, vignette: false },
     motion3d: { photo3dShare: 0.04, stat3d: false, kineticHook: false },
+    sfx: { enabled: false, whoosh: false, hit: false, tick: false, level: 0, sceneWhooshShare: 0 },
   },
 };
 

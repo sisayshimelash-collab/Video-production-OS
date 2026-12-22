@@ -1725,6 +1725,23 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, RENDERING_PRESET, RENDERING_CRF);
   }
 
+  // Sound design: whooshes / hits laid under the finished audio (non-fatal)
+  if (config.features?.sfx !== false) {
+    try {
+      const { planSfxEvents, writeSfxWav, mixSfxIntoVideo } = require("../audio/sfx");
+      const events = planSfxEvents(scenes);
+      if (events.length) {
+        const total = scenes.reduce((n, sc) => n + (Number(sc.actualDuration) || 0), 0) + 1;
+        const wav = path.join(exportsDir, "_sfx.wav");
+        writeSfxWav(events, total, wav);
+        try { await mixSfxIntoVideo(outputPath, wav, config.features.sfxVolume, log); } finally { try { fs.unlinkSync(wav); } catch { /* ignore */ } }
+        log.info({ events: events.length }, "Sound design mixed in");
+      }
+    } catch (sfxErr) {
+      log.warn({ err: sfxErr.message }, "Sound design failed - video keeps its original audio");
+    }
+  }
+
   if (onProgress) {
     onProgress({
       stage: "rendering",

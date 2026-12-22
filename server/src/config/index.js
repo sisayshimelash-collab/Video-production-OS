@@ -191,6 +191,9 @@ const config = {
     // 3D / motion-graphic clips (photo3d, stat3d, kinetic titles) made with headless Chrome; capped per video.
     motion3d: optionalEnv("VPOS_MOTION_3D", "true") === "true",
     motionMax: parseInt(optionalEnv("VPOS_MOTION_MAX", "10"), 10),
+    // Sound design: synthesized whooshes / hits / ticks on cuts and 3D moves (level per edit style).
+    sfx: optionalEnv("VPOS_SFX", "true") === "true",
+    sfxVolume: parseFloat(optionalEnv("VPOS_SFX_VOLUME", "0.55")),
     // Crossfade length between shots, seconds (0 = hard cuts).
     shotFade: parseFloat(optionalEnv("VPOS_SHOT_FADE", "0.2")),
     visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),

@@ -49,7 +49,8 @@ idea animations), the user tweaks it in a live editor, and renders on demand.
 - [ ] Shots for scenes that use cards (stat/quote/title cards stay a single shot)
 - [x] Match Score: every shot scored 0-100 before rendering (wording fit 30%, Gemini look 55%, quality 15%); Balanced default (ideal 80 / ok 60 / weak 35); weak shots re-picked, wrong ones merged or carded, source clips / user picks / cards untouched; dots + summary in the Scenes editor; Lenient/Balanced/Strict per job. Env: `VPOS_MATCH_SCORE`, `VPOS_MATCH_MODE`, `VPOS_MATCH_MAX_REPAIRS`
 - [x] Editing styles (Auto / Punchy documentary / Kinetic / Cinematic / Calm): rhythm planner (hook burst, energy per scene: burst on lists, fast on action, calm on quotes/outro; cuts snap to numbers and emphasised words), per-boundary transitions (hard cuts + soft + punchy), in-shot punch-in / shake / flash, vignette / grain; 3D motion clips via headless Chrome (`photo3d` floating stills, `stat3d` extruded counting numbers, `kinetic_title` flipping words), capped per video. Env: `VPOS_MOTION_3D`, `VPOS_MOTION_MAX`
-- [ ] Next for editing: synthesized whoosh/hit sound design with ducking, cuts synced to music beats, lower-thirds, speed ramps
+- [x] Sound design: synthesized whooshes (transitions, 3D photos), hits (flash, shake, counting numbers), ticks (fast cuts, flipping titles), laid at the exact picture-change times; level per edit style (silent for Calm). Env: `VPOS_SFX`, `VPOS_SFX_VOLUME`
+- [ ] Next for editing: cuts synced to music beats, lower-thirds, speed ramps
 - [ ] Director v3: show `visualQA` / `directorReport` in the UI, vision check for video clips (multiple frames)
 - [x] Cited-quote animation (named attribution only, <=25% of scenes, credits ledger)
 - [x] Topic->script (POST /api/scripts/generate + "Write one from a topic" panel; needs Gemini key)
