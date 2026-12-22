@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { PaceSelector } from './PaceSelector'
+import { MatchSelector } from './MatchSelector'
+import { EditStyleSelector } from './EditStyleSelector'
 import api, { fetchNiches } from '../../lib/api'
 import { VoicePicker } from '../voices/VoicePicker'
 import { TopicToScript } from './TopicToScript'
@@ -103,6 +105,8 @@ export function JobForm({ onSubmit, disabled }) {
   const [script, setScript]         = useState('')
   const [voicePick, setVoicePick]   = useState({ provider: null, voice: null }) // zero-config voice choice (null = AI picks)
   const [pace, setPace]             = useState(null) // null = follow the style preset
+  const [matchMode, setMatchMode]   = useState(null) // null = balanced
+  const [editStyle, setEditStyle]   = useState(null) // null = auto
   const [autoMode, setAutoMode]     = useState(true) // zero-config: AI chooses niche/voice/style from the script
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
@@ -178,6 +182,8 @@ export function JobForm({ onSubmit, disabled }) {
         if (voicePick.provider) autoJob.ttsProvider = voicePick.provider
         if (voicePick.voice) autoJob.voiceModel = voicePick.voice
         if (pace) autoJob.pace = pace
+        if (matchMode) autoJob.matchMode = matchMode
+        if (editStyle) autoJob.editStyle = editStyle
         onSubmit(autoJob)
         return
       }
@@ -191,6 +197,8 @@ export function JobForm({ onSubmit, disabled }) {
         customPrompt: selectedNicheId === 'custom' && useCustomPrompt ? customPrompt.trim() : null,
         nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null,
         ...(pace ? { pace } : {}),
+        ...(matchMode ? { matchMode } : {}),
+        ...(editStyle ? { editStyle } : {}),
       }
       
       console.log('🚀 JobForm - Submitting job with data:', {
@@ -270,6 +278,8 @@ export function JobForm({ onSubmit, disabled }) {
       )}
 
       <PaceSelector value={pace} onChange={setPace} disabled={disabled} />
+      <EditStyleSelector value={editStyle} onChange={setEditStyle} disabled={disabled} />
+      <MatchSelector value={matchMode} onChange={setMatchMode} disabled={disabled} />
 
       {!autoMode && (<>
       {/* Niche/Channel Selector */}

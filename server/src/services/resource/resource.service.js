@@ -15,6 +15,8 @@ const aiGeneration = require("../image-gen/ai-generation.service"); // NEW: AI g
 const { rankCandidates, bestScore, WEAK_THRESHOLD } = require("../director/relevance");
 const { buildTextCardAsset, genericQueriesFor, reviewScenes } = require("../director/scene-director");
 const { visionReview } = require("../director/vision-check");
+const { matchReview } = require("../director/match-score");
+const { planShotEffects } = require("../editing/shot-effects");
 const { planCitedQuotes, buildCitedQuoteAsset } = require("../quotes/quote-detector");
 const { planIntentCards, buildIntentCardAsset } = require("../profile/profile-strategy");
 const { addShotVisuals } = require("../shots/shot-visuals");
@@ -1497,7 +1499,8 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
   // DIRECTOR v2: Gemini looks at each chosen visual and re-picks clear mismatches.
   // Skipped without a key / when disabled; any failure keeps the visuals as they are.
   let finalScenes = reviewed;
-  if (config.features?.visionCheck !== false && config.gemini?.apiKey) {
+  // (superseded by the per-shot Match Score pass below unless that is switched off)
+  if (config.features?.visionCheck !== false && config.features?.matchScore === false && config.gemini?.apiKey) {
     try {
       const assetDir = path.join(config.storage.jobs, jobId, "assets");
       fs.mkdirSync(assetDir, { recursive: true });
@@ -1537,6 +1540,7 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
       fs.mkdirSync(assetDir, { recursive: true });
       const { scenes: shotted, summary: shotSummary } = await addShotVisuals(finalScenes, {
         shotSeconds: options.shotSeconds,
+        style: options.editStyle || null,
         usedIds,
         log,
         concurrency: 3,
@@ -1598,6 +1602,84 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
       log.warn({ err: err.message }, "Source shots failed - continuing without them");
     } finally {
       if (browser) { try { await browser.close(); } catch { /* ignore */ } }
+    }
+  }
+
+  // MATCH SCORE: judge every shot against the words spoken over it, BEFORE anything is rendered; re-pick weak ones.
+  if (config.features?.matchScore !== false) {
+    try {
+      const assetDir = path.join(config.storage.jobs, jobId, "assets");
+      fs.mkdirSync(assetDir, { recursive: true });
+      const { scenes: matched, match } = await matchReview(finalScenes, {
+        apiKey: config.gemini?.apiKey,
+        log,
+        workDir: path.join(config.storage.jobs, jobId, "match"),
+        usedIds,
+        mode: options.matchMode || config.features.matchMode,
+        maxRepairs: config.features.matchMaxRepairs,
+        outW: modeConfig?.resolution?.width ?? 1920,
+        outH: modeConfig?.resolution?.height ?? 1080,
+        searchCandidates: (query) => fetchAssetCandidates(query, log),
+        downloadCandidate: async (candidate, scn, tag) => {
+          const ext = candidate.type === "video" ? "mp4" : "jpg";
+          const localPath = path.join(assetDir, `scene_${tag}.${ext}`);
+          try {
+            await downloadAsset(candidate.url, localPath, log, candidate.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS, candidate.provider);
+            return { ...candidate, localPath };
+          } catch {
+            return null;
+          }
+        },
+      });
+      finalScenes = matched;
+      summary.match = match;
+      if (onProgress) onProgress({ stage: "fetching_assets", percent: 100, message: `Match check: average ${match.average ?? "-"}, ${Math.round((match.idealShare || 0) * 100)}% ideal` });
+    } catch (err) {
+      log.warn({ err: err.message }, "Match score failed - keeping visuals as selected");
+    }
+  }
+
+  // EDIT STYLE: transitions, in-shot effects and (next) 3D/motion graphics, decided once the visuals are final.
+  if (options.editStyle) {
+    try {
+      summary.edit = { style: options.editStyle.id, ...planShotEffects(finalScenes, options.editStyle) };
+      const post = [options.editStyle.fx.vignette ? "vignette=PI/6" : "", options.editStyle.fx.grain ? "noise=alls=7:allf=t" : ""].filter(Boolean).join(",");
+      if (post) finalScenes.forEach((sc) => { if (Array.isArray(sc.shots) && sc.shots.length > 1) sc.editPost = post; });
+      log.info(summary.edit, "Edit style applied");
+
+      // 3D / motion graphics (stills floating in 3D, counting numbers, flipping titles)
+      if (config.features?.motion3d !== false && config.features?.motionMax > 0) {
+        let mBrowser = null;
+        try {
+          const recorder = require("../sources/source-recorder");
+          const { recordMotionClip } = require("../motion/motion-recorder");
+          const { applyMotionPass } = require("../motion/motion-pass");
+          const outDir = path.join(config.storage.jobs, jobId, "assets");
+          fs.mkdirSync(outDir, { recursive: true });
+          const mw = modeConfig?.resolution?.width ?? 1920;
+          const mh = modeConfig?.resolution?.height ?? 1080;
+          const { scenes: moved, summary: mSummary } = await applyMotionPass(finalScenes, {
+            style: options.editStyle,
+            log,
+            outDir,
+            max: config.features.motionMax,
+            record: async (o) => {
+              mBrowser = mBrowser || (await recorder.launchBrowser());
+              return recordMotionClip({ ...o, browser: mBrowser, width: mw, height: mh, outFps: modeConfig?.fps ?? 30, log });
+            },
+          });
+          moved.directorSummary = finalScenes.directorSummary;
+          finalScenes = moved;
+          summary.edit.motion = mSummary;
+          if (mSummary.made) log.info(mSummary, "3D / motion clips added");
+        } catch (err) {
+          log.warn({ err: err.message }, "Motion pass failed - continuing without 3D clips");
+        } finally {
+          if (mBrowser) { try { await mBrowser.close(); } catch { /* ignore */ } }
+        }
+      }
+    } catch (err) {
+      log.warn({ err: err.message }, "Edit style failed - using default cuts");
     }
   }
 

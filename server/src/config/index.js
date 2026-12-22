@@ -178,12 +178,19 @@ const config = {
     imageMotion: optionalEnv("VPOS_IMAGE_MOTION", "true") === "true",
     // Fast cutting: long scenes are split into short shots, each with its own visual (VPOS_SHOTS=false = one visual per scene).
     shots: optionalEnv("VPOS_SHOTS", "true") === "true",
+    // Match Score: every shot is scored 0-100 (text fit + Gemini look + quality) before rendering; weak ones are re-picked.
+    matchScore: optionalEnv("VPOS_MATCH_SCORE", "true") === "true",
+    matchMode: optionalEnv("VPOS_MATCH_MODE", "balanced"), // lenient | balanced | strict
+    matchMaxRepairs: parseInt(optionalEnv("VPOS_MATCH_MAX_REPAIRS", "20"), 10),
     // "Show the source": film the Wikipedia passage that backs a fact (zoom + highlighter), CC BY-SA credited.
     sourceShots: optionalEnv("VPOS_SOURCE_SHOTS", "true") === "true",
     // Also look for the passage in public web articles (Google, falling back to DuckDuckGo) when Wikipedia has none.
     webSources: optionalEnv("VPOS_WEB_SOURCES", "true") === "true",
     sourceShotShare: parseFloat(optionalEnv("VPOS_SOURCE_SHOT_SHARE", "0.12")), // max share of scenes
     sourceShotMax: parseInt(optionalEnv("VPOS_SOURCE_SHOT_MAX", "8"), 10),      // max per video
+    // 3D / motion-graphic clips (photo3d, stat3d, kinetic titles) made with headless Chrome; capped per video.
+    motion3d: optionalEnv("VPOS_MOTION_3D", "true") === "true",
+    motionMax: parseInt(optionalEnv("VPOS_MOTION_MAX", "10"), 10),
     // Crossfade length between shots, seconds (0 = hard cuts).
     shotFade: parseFloat(optionalEnv("VPOS_SHOT_FADE", "0.2")),
     visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),

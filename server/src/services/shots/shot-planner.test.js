@@ -70,3 +70,24 @@ describe('planShots', () => {
     expect(shots.length).toBeLessThanOrEqual(14);
   });
 });
+
+describe('planShots - hook burst and emphasis', () => {
+  const scene = { text: 'In 1969 the world watched as a man walked on the moon. It changed everything we knew about space and about ourselves forever.', actualDuration: 14 };
+  it('cuts the opening much faster than the rest', () => {
+    const shots = planShots(scene, { shotSeconds: 3.2, hook: { seconds: 4, shot: 1.3 } });
+    const first = shots.filter((s) => s.end <= 4.2);
+    expect(first.length).toBeGreaterThanOrEqual(3);
+    const rest = shots.filter((s) => s.start >= 4.2);
+    expect(rest.length).toBeGreaterThan(1);
+    expect(Math.max(...first.map((s) => s.duration))).toBeLessThan(2);
+    expect(shots[shots.length - 1].end).toBeCloseTo(14, 2);
+    shots.forEach((s, i) => { if (i) expect(s.start).toBeCloseTo(shots[i - 1].end, 3); });
+  });
+  it('allows very short shots for bursts', () => {
+    const shots = planShots({ text: 'Number one. Number two. Number three. Number four.', actualDuration: 6 }, { shotSeconds: 1.0, minShot: 0.7 });
+    expect(shots.length).toBeGreaterThanOrEqual(5);
+  });
+  it('without a hook behaves as before', () => {
+    expect(planShots(scene, { shotSeconds: 3.2 }).length).toBeLessThanOrEqual(5);
+  });
+});

@@ -26,6 +26,7 @@ const { generateCreativeBrief } = require("../services/brief/creative-brief.serv
 const { defaultFishVoice } = require("../services/voice/voice-catalog");
 const { buildCredits } = require("../services/quotes/credits");
 const { generateMetadata } = require("../services/metadata/metadata.service");
+const { resolveStyle } = require("../services/editing/edit-style");
 const { generateScriptProfile } = require("../services/profile/script-profile.service");
 const { buildGuidance, applyProfileToBrief } = require("../services/profile/profile-strategy");
 const { generateThumbnail } = require("../services/thumbnail/thumbnail.service");
@@ -619,7 +620,11 @@ async function runPipeline(jobId) {
         modeConfig,
         initialJob.useWikimedia,
         initialJob.allowQuoteCards,
-        { shotSeconds: paceToShotSeconds(currentJobForPace.pace || (currentJobForPace.brief && currentJobForPace.brief.pace)) },
+        {
+          shotSeconds: paceToShotSeconds(currentJobForPace.pace || (currentJobForPace.brief && currentJobForPace.brief.pace)),
+          matchMode: currentJobForPace.matchMode || null,
+          editStyle: resolveStyle(currentJobForPace.editStyle, currentJobForPace.brief, currentJobForPace.scriptProfile || null),
+        },
       );
 
       scenesWithAssets = assetsFromStock;

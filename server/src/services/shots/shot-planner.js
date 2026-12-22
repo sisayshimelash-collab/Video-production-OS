@@ -53,46 +53,70 @@ function boundaryStrength(word) {
   return 0;
 }
 
-function planShots(scene, { shotSeconds = DEFAULT_SHOT_SECONDS, minShot = MIN_SHOT } = {}) {
+const EMPHASIS = /^[("'“]*(?:\d[\d,.%$]*|[A-Z]{3,}|\$\d.*)[)"'”.,!?]*$/;
+
+/** Cut times inside [from,to] aiming at ~target seconds per shot, snapped to breaks / emphasised words. */
+function rangeCuts(cands, from, to, target, minShot) {
+  const span = to - from;
+  let n = Math.round(span / target);
+  n = Math.max(1, Math.min(n, Math.floor(span / minShot) || 1));
+  const cuts = [];
+  if (n <= 1) return cuts;
+  const slot = span / n;
+  let prev = from;
+  for (let k = 1; k < n; k++) {
+    const ideal = from + (k * span) / n;
+    let best = ideal;
+    let bestCost = Infinity;
+    for (const c of cands) {
+      const dist = Math.abs(c.t - ideal);
+      if (dist > slot * 0.4) continue;
+      const cost = dist - c.s * 0.12 * slot; // prefer sentence > emphasis > clause > plain, then closeness
+      if (cost < bestCost) { bestCost = cost; best = c.t; }
+    }
+    const lo = prev + minShot;
+    const hi = to - minShot * (n - k);
+    best = Math.min(Math.max(best, lo), Math.max(lo, hi));
+    cuts.push(best);
+    prev = best;
+  }
+  return cuts;
+}
+
+/**
+ * @param {Object} opts
+ *   shotSeconds  target seconds per shot
+ *   minShot      shortest allowed shot
+ *   hook         { seconds, shot } - the first `seconds` are cut into ~`shot`-second shots (opening burst)
+ */
+function planShots(scene, { shotSeconds = DEFAULT_SHOT_SECONDS, minShot = MIN_SHOT, hook = null } = {}) {
   const duration = Number(scene && scene.actualDuration);
   if (!Number.isFinite(duration) || duration <= 0) return [];
 
-  const target = Math.max(1.2, Number(shotSeconds) || DEFAULT_SHOT_SECONDS);
-  let n = Math.round(duration / target);
-  n = Math.max(1, Math.min(n, Math.floor(duration / minShot) || 1, MAX_SHOTS_PER_SCENE));
-
+  const target = Math.max(0.6, Number(shotSeconds) || DEFAULT_SHOT_SECONDS);
+  const min = Math.max(0.5, Math.min(minShot, target));
   const words = toWords(scene);
-  const cuts = [];
-
-  if (n > 1) {
-    const ends = words.length ? wordEnds(scene, words, duration) : [];
-    const cands = [];
-    for (let i = 0; i < words.length - 1; i++) {
-      cands.push({ t: ends[i], s: boundaryStrength(words[i]) });
-    }
-    const slot = duration / n;
-    let prev = 0;
-    for (let k = 1; k < n; k++) {
-      const ideal = (k * duration) / n;
-      let best = ideal;
-      let bestCost = Infinity;
-      for (const c of cands) {
-        const dist = Math.abs(c.t - ideal);
-        if (dist > slot * 0.4) continue;
-        const cost = dist - c.s * 0.12 * slot; // prefer sentence > clause > plain, then closeness
-        if (cost < bestCost) { bestCost = cost; best = c.t; }
-      }
-      // keep every shot at least minShot long (and leave room for the rest)
-      const lo = prev + minShot;
-      const hi = duration - minShot * (n - k);
-      best = Math.min(Math.max(best, lo), Math.max(lo, hi));
-      cuts.push(best);
-      prev = best;
-    }
+  const ends = words.length ? wordEnds(scene, words, duration) : [];
+  const cands = [];
+  for (let i = 0; i < words.length - 1; i++) {
+    const s = Math.max(boundaryStrength(words[i]), EMPHASIS.test(words[i + 1]) ? 1.5 : 0);
+    cands.push({ t: ends[i], s });
   }
 
+  let cuts = [];
+  const hookLen = hook && hook.seconds > 0 && hook.shot > 0 ? Math.min(hook.seconds, duration * 0.7) : 0;
+  if (hookLen >= hook?.shot * 1.5) {
+    const hc = rangeCuts(cands, 0, hookLen, hook.shot, Math.min(min, hook.shot));
+    const bound = hc.length ? hookLen : 0;
+    cuts = [...hc, ...(bound ? [bound] : [])];
+    if (duration - bound >= min * 2) cuts.push(...rangeCuts(cands, bound, duration, target, min));
+    cuts = cuts.filter((t, i) => t > 0.3 && t < duration - 0.3 && (i === 0 || t - cuts[i - 1] >= 0.3));
+  } else {
+    cuts = rangeCuts(cands, 0, duration, target, min);
+  }
+  if (cuts.length + 1 > MAX_SHOTS_PER_SCENE * (hookLen ? 2 : 1)) cuts = cuts.slice(0, MAX_SHOTS_PER_SCENE * (hookLen ? 2 : 1) - 1);
+
   const bounds = [0, ...cuts, duration];
-  const ends = words.length ? wordEnds(scene, words, duration) : [];
   const shots = [];
   for (let i = 0; i < bounds.length - 1; i++) {
     const start = bounds[i];

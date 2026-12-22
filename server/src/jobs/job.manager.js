@@ -104,6 +104,8 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     // caption style, visual guidance) from the script and skips KEYWORD_REVIEW.
     autoMode: options.autoMode === true,
     autoApprove: options.autoApprove === true,
+    editStyle: options.editStyle || null, // auto (null) | documentary | kinetic | cinematic | calm
+    matchMode: options.matchMode || null, // lenient | balanced | strict (null = server default, balanced)
     pace: options.pace || null, // calm | normal | fast: how quickly the picture changes (null = follow the style preset)
     brief: null,
     

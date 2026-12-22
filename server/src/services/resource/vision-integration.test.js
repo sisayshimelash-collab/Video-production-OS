@@ -11,6 +11,7 @@ process.env.VPOS_PEXELS_API_KEY = 'test-key';
 process.env.VPOS_GEMINI_API_KEY = 'test-gemini';
 process.env.ENABLE_ARTICLE_SCREENSHOTS = 'false';
 process.env.VPOS_VISION_CHECK = 'true';
+process.env.VPOS_MATCH_SCORE = 'false'; // these tests cover the legacy single-frame vision step
 
 let mockJpg = null;
 const mockImages = {};

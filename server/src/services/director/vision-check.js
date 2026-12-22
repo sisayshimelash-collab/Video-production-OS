@@ -33,7 +33,7 @@ const MAX_FRAME_PX = 768;
 // ─── Frame extraction ──────────────────────────────────────────────────────────
 
 /** One downscaled JPEG frame (image: the picture, video: ~1s in). Resolves true on success. */
-function extractFrame(inputPath, outPath, isVideo = false) {
+function extractFrame(inputPath, outPath, isVideo = false, at = 1) {
   const attempt = (ss) =>
     new Promise((resolve) => {
       const args = ['-y', '-v', 'error'];
@@ -46,7 +46,7 @@ function extractFrame(inputPath, outPath, isVideo = false) {
       p.on('error', () => resolve(false));
       p.on('close', (code) => resolve(code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 0));
     });
-  return (async () => (await attempt(1)) || (isVideo ? attempt(0) : false))();
+  return (async () => (await attempt(at)) || (isVideo ? attempt(0) : false))();
 }
 
 // ─── Prompt + parsing ──────────────────────────────────────────────────────────
@@ -272,6 +272,8 @@ async function visionReview(scenes, ctx) {
 }
 
 module.exports = {
+  defaultCallModel,
+  usableFile,
   PASS_SCORE,
   BAD_SCORE,
   BATCH_SIZE,

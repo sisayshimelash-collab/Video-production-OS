@@ -52,4 +52,21 @@ describeIf('renderShotsClip', () => {
     await renderShotsClip(mk([3, 0.6, 2]), out, log, 640, 360, 30, null);
     expect(Math.abs(dur(out) - 5.6)).toBeLessThan(0.15);
   }, 120000);
+
+  it('executes a planned edit (varied transitions + punch/shake/flash + vignette) at the exact duration', async () => {
+    const sc = mk([1.2, 0.9, 2.5, 1.0, 2.2]);
+    const trs = [
+      { name: 'fade', dur: 0.04 }, { name: 'zoomin', dur: 0.28 }, { name: 'smoothleft', dur: 0.22 }, { name: 'fadewhite', dur: 0.28 },
+    ];
+    sc.shots.forEach((s, k) => { if (k < 4) s.transitionOut = trs[k]; });
+    sc.shots[0].fx = { punch: 0.1 };
+    sc.shots[1].fx = { shake: 1 };
+    sc.shots[2].fx = { flash: 0.35, punch: 0.06 };
+    sc.editPost = 'vignette=PI/5';
+    const out = path.join(dir, 'planned.mp4');
+    await renderShotsClip(sc, out, log, 640, 360, 30, null);
+    expect(Math.abs(dur(out) - 7.8)).toBeLessThan(0.15);
+    const fx = require('../editing/shot-effects');
+    for (const f of [{ punch: 0.1 }, { shake: 1 }, { flash: 0.35 }]) expect(fx.fxFilter(f, 640, 360)).toContain('setsar=1');
+  }, 180000);
 });

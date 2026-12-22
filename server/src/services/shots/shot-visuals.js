@@ -19,6 +19,7 @@
  */
 
 const { planShots } = require('./shot-planner');
+const { sceneEnergy, shotSecondsFor } = require('../editing/edit-style');
 
 function splitKeywords(str) {
   return String(str || '')
@@ -52,8 +53,21 @@ function isSplittable(scene) {
 const keyOf = (c) => `${c.provider}:${c.providerId}`;
 
 async function buildShotsForScene(scene, ctx) {
-  const { shotSeconds, usedIds, search, rank, download, log } = ctx;
-  const plan = planShots(scene, { shotSeconds });
+  const { shotSeconds, usedIds, search, rank, download, log, style } = ctx;
+  let plan;
+  if (style) {
+    // rhythm: the opening scene is a hook burst, lists burst, quotes/outro breathe
+    const energy = sceneEnergy(scene, ctx.sceneIdx ?? 0, ctx.sceneTotal ?? 1);
+    const hook = ctx.sceneIdx === 0 && style.hook.seconds > 0 ? style.hook : null;
+    plan = planShots(scene, {
+      shotSeconds: shotSecondsFor(shotSeconds, style, energy),
+      minShot: energy === 'burst' || hook ? 0.7 : undefined,
+      hook,
+    });
+    scene.energy = energy;
+  } else {
+    plan = planShots(scene, { shotSeconds });
+  }
   const base = scene.assets[0];
   if (plan.length <= 1) return null;
 
@@ -107,7 +121,7 @@ async function addShotVisuals(scenes, ctx) {
     while (cursor < todo.length) {
       const i = todo[cursor++];
       try {
-        const shots = await buildShotsForScene(out[i], ctx);
+        const shots = await buildShotsForScene(out[i], { ...ctx, sceneIdx: i, sceneTotal: out.length });
         if (shots) {
           out[i].shots = shots;
           summary.scenesSplit += 1;

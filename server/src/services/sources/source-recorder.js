@@ -312,4 +312,4 @@ async function recordSourceClip(o) {
   }
 }
 
-module.exports = { recordSourceClip, launchBrowser, findChrome, SourceRecordError, WIKI_URL };
+module.exports = { recordSourceClip, launchBrowser, findChrome, startEncoder, SourceRecordError, WIKI_URL };

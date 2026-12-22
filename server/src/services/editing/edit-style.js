@@ -1,0 +1,106 @@
+'use strict';
+
+/**
+ * Edit styles - how a video is CUT, MOVED and DRESSED. Presets so every kind of content gets the right feel;
+ * 'auto' picks one from the script, and the user can override per video.
+ *
+ *   documentary  punchy YouTube documentary (default): quick cuts, mostly hard cuts with occasional punchy
+ *                transitions, punch-ins on key words, a hook burst, some 3D moves
+ *   kinetic      TikTok/Shorts energy: very short shots, frequent punchy transitions, lots of motion + 3D
+ *   cinematic    slower, soft transitions, subtle motion, very little 3D
+ *   calm         relaxed explainers, long shots, soft fades only, almost no effects
+ *
+ * Everything is a plain number/list so it can be tuned, and `energy` scales a scene up or down inside a style.
+ */
+
+const STYLES = {
+  documentary: {
+    id: 'documentary', label: 'Punchy documentary',
+    shotScale: 0.9,                                 // x the pace's seconds-per-shot
+    hook: { seconds: 4, shot: 1.3 },                // opening burst
+    burst: { shot: 1.0 },                           // lists / climaxes
+    transitions: { cutShare: 0.55, punchyShare: 0.18, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'wipeleft', 'circleopen', 'radial'], softDur: 0.22, punchyDur: 0.28, cutDur: 0.04 },
+    fx: { punchInShare: 0.35, shakeShare: 0.1, flashShare: 0.08, grain: false, vignette: true },
+    motion3d: { photo3dShare: 0.18, stat3d: true, kineticHook: false },
+  },
+  kinetic: {
+    id: 'kinetic', label: 'Kinetic (shorts)',
+    shotScale: 0.7,
+    hook: { seconds: 3, shot: 0.9 },
+    burst: { shot: 0.8 },
+    transitions: { cutShare: 0.35, punchyShare: 0.4, soft: ['fade', 'smoothleft'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'slideright', 'wipeleft', 'circleopen', 'radial', 'pixelize', 'hblur'], softDur: 0.18, punchyDur: 0.24, cutDur: 0.04 },
+    fx: { punchInShare: 0.55, shakeShare: 0.18, flashShare: 0.15, grain: false, vignette: true },
+    motion3d: { photo3dShare: 0.3, stat3d: true, kineticHook: true },
+  },
+  cinematic: {
+    id: 'cinematic', label: 'Cinematic',
+    shotScale: 1.25,
+    hook: { seconds: 0, shot: 0 },
+    burst: { shot: 1.6 },
+    transitions: { cutShare: 0.25, punchyShare: 0.03, soft: ['fade', 'fadeblack', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite'], softDur: 0.45, punchyDur: 0.35, cutDur: 0.04 },
+    fx: { punchInShare: 0.1, shakeShare: 0, flashShare: 0, grain: true, vignette: true },
+    motion3d: { photo3dShare: 0.08, stat3d: true, kineticHook: false },
+  },
+  calm: {
+    id: 'calm', label: 'Calm',
+    shotScale: 1.35,
+    hook: { seconds: 0, shot: 0 },
+    burst: { shot: 2.0 },
+    transitions: { cutShare: 0.1, punchyShare: 0, soft: ['fade', 'smoothleft'], punchy: ['fade'], softDur: 0.4, punchyDur: 0.4, cutDur: 0.04 },
+    fx: { punchInShare: 0, shakeShare: 0, flashShare: 0, grain: false, vignette: false },
+    motion3d: { photo3dShare: 0.04, stat3d: false, kineticHook: false },
+  },
+};
+
+const STYLE_IDS = Object.keys(STYLES);
+
+/** Explicit choice wins; otherwise infer from the script (brief + profile). Never throws. */
+function resolveStyle(explicit, brief = null, profile = null) {
+  if (explicit && STYLES[explicit]) return STYLES[explicit];
+  const pace = String((profile && profile.pace) || (brief && brief.pace) || '').toLowerCase();
+  const form = String((profile && profile.form) || (brief && brief.contentForm) || '').toLowerCase();
+  const preset = String((brief && brief.presetId) || '').toLowerCase();
+  if (pace === 'slow' || pace === 'calm') return STYLES.calm;
+  if (form === 'motivational' || form === 'opinion' || preset === 'motivation' || pace === 'fast') return STYLES.kinetic;
+  if (preset === 'travel' || preset === 'nature') return STYLES.cinematic;
+  return STYLES.documentary;
+}
+
+// ─── deterministic "randomness" so a re-render gives the same edit ─────────────────
+
+function hash01(...parts) {
+  let h = 2166136261;
+  for (const ch of parts.join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 10000) / 10000;
+}
+const pickFrom = (list, r) => list[Math.floor(r * list.length) % list.length];
+
+// ─── energy ───────────────────────────────────────────────────────────────────────
+
+const LIST_OPENER = /^\s*(?:number\s+\w+|#\s?\d+|\d{1,2}[.):]\s|(?:first|second|third|fourth|fifth|next|finally|lastly)\b)/i;
+const EMOTIVE = /\b(?:war|kill|died|dead|crash|exploded?|explosion|attack|escape|fear|terrif|shock|scream|fire|collapse|disaster|battle|chase|danger|never|impossible|incredible|insane|massive|huge)\w*/i;
+
+/**
+ * 'calm' | 'normal' | 'fast' | 'burst' for one scene.
+ * Burst = lists, climaxes; fast = action/emotion; calm = quotes and the outro.
+ */
+function sceneEnergy(scene, index, total) {
+  const text = String((scene && scene.text) || '');
+  const intent = scene && scene.intent;
+  if (index === total - 1 && total > 3) return 'calm';
+  if (LIST_OPENER.test(text)) return 'burst';
+  if (intent === 'quote') return 'calm';
+  if (intent === 'action' || intent === 'emotion' || EMOTIVE.test(text)) return 'fast';
+  return 'normal';
+}
+
+/** Seconds per shot for a scene: pace x style x energy. Burst/hook use the style's own short shot. */
+function shotSecondsFor(baseSeconds, style, energy) {
+  const s = baseSeconds * style.shotScale;
+  if (energy === 'burst') return Math.min(s, style.burst.shot);
+  if (energy === 'fast') return s * 0.8;
+  if (energy === 'calm') return s * 1.3;
+  return s;
+}
+
+module.exports = { STYLES, STYLE_IDS, resolveStyle, sceneEnergy, shotSecondsFor, hash01, pickFrom };

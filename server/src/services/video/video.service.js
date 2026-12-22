@@ -10,6 +10,7 @@ const { FONT_REGULAR, FONT_BOLD } = require("./font.helper");
 const { burnCaptions } = require("../captions/caption.service");
 const { renderTextCardClip } = require("./textcard.renderer");
 const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
+const { fxFilter } = require("../editing/shot-effects");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -1139,20 +1140,32 @@ const SHOT_TRANSITIONS = ["fade", "smoothleft", "fade", "zoomin", "fade", "smoot
  * Each shot (except the last) was rendered `fade` seconds longer; every crossfade eats exactly that
  * overlap, so the result is exactly the sum of the planned shot durations (audio stays in sync).
  */
-async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidth, outputHeight, outputFps, presetKey = 0) {
+async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidth, outputHeight, outputFps, presetKey = 0, edit = null) {
   const n = segPaths.length;
   const total = durations.reduce((a, b) => a + b, 0);
   const inputs = segPaths.flatMap((p) => ["-i", p]);
   const filters = [];
-  let label = "[0:v]";
+  // in-shot effects (punch-in / shake / flash) are applied per input, inside the same encode
+  const labels = [];
+  for (let k = 0; k < n; k++) {
+    const chain = edit && edit.fx ? fxFilter(edit.fx[k], outputWidth, outputHeight) : "";
+    if (chain) { filters.push(`[${k}:v]${chain}[f${k}]`); labels.push(`[f${k}]`); } else labels.push(`[${k}:v]`);
+  }
+  let label = labels[0];
   let offset = 0;
   for (let k = 1; k < n; k++) {
     offset += durations[k - 1];
-    const out = k === n - 1 ? "[vout]" : `[x${k}]`;
-    const tr = SHOT_TRANSITIONS[(presetKey + k) % SHOT_TRANSITIONS.length];
-    filters.push(`${label}[${k}:v]xfade=transition=${tr}:duration=${fade}:offset=${offset.toFixed(3)}${out}`);
+    const last = k === n - 1;
+    const post = last && edit && edit.post ? edit.post : "";
+    const out = last && !post ? "[vout]" : last ? "[xlast]" : `[x${k}]`;
+    const tr = edit && edit.transitions && edit.transitions[k - 1]
+      ? edit.transitions[k - 1]
+      : { name: SHOT_TRANSITIONS[(presetKey + k) % SHOT_TRANSITIONS.length], dur: fade };
+    filters.push(`${label}${labels[k]}xfade=transition=${tr.name}:duration=${tr.dur}:offset=${offset.toFixed(3)}${out}`);
     label = out;
+    if (last && post) { filters.push(`[xlast]${post}[vout]`); label = "[vout]"; }
   }
+  if (n === 1) filters.push(`${label}null[vout]`);
   await runFFmpeg([
     "-y", ...inputs,
     "-filter_complex", filters.join(";"),
@@ -1181,7 +1194,16 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
   const fadeCfg = Number(config.features?.shotFade);
   let fade = Number.isFinite(fadeCfg) ? Math.max(0, Math.min(fadeCfg, 0.5)) : 0.2;
   // a crossfade needs room: skip it when any shot is too short to host one at both ends
-  if (shots.some((s) => s.duration < fade * 2 + 0.4)) fade = 0;
+  // edit-style plan: per-boundary transitions + in-shot effects (absent => legacy uniform crossfade)
+  const planned = shots.slice(0, -1).every((s) => s.transitionOut);
+  if (!planned && shots.some((s) => s.duration < fade * 2 + 0.4)) fade = 0;
+  const transitions = planned ? shots.slice(0, -1).map((s) => s.transitionOut) : null;
+  const edit = {
+    transitions,
+    fx: shots.map((s) => s.fx || null),
+    post: scene.editPost || "",
+  };
+  if (planned) fade = 1; // marker: "use the planned join"
 
   const segDir = path.dirname(clipPath);
   const durations = shots.map((x) => x.duration);
@@ -1195,11 +1217,12 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
         if (!asset.localPath || !fs.existsSync(asset.localPath)) {
           throw new RenderError(`Scene ${scene.index} shot ${k} missing asset file: ${asset.localPath}`);
         }
-        const dur = shots[k].duration + (useFade > 0 && k < shots.length - 1 ? useFade : 0);
+        const tail = useFade > 0 && k < shots.length - 1 ? (planned ? transitions[k].dur : useFade) : 0;
+        const dur = shots[k].duration + tail;
         await renderAssetSegment(asset, dur, segPath, scene.index * 3 + k, k, log, outputWidth, outputHeight, outputFps, modeConfig);
         segPaths.push(segPath);
       }
-      if (useFade > 0) await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index);
+      if (useFade > 0) await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index, planned ? edit : null);
       else await concatShotClips(segPaths, clipPath, log);
     } finally {
       for (const p of segPaths) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
@@ -1214,7 +1237,7 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
     fade = 0;
     await attempt(0);
   }
-  log.info({ sceneIndex: scene.index, shots: shots.length, fade }, "Scene rendered as multiple shots");
+  log.info({ sceneIndex: scene.index, shots: shots.length, fade: planned ? "planned" : fade }, "Scene rendered as multiple shots");
 }
 
 /**

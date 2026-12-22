@@ -355,7 +355,7 @@ router.post('/', async (req, res, next) => {
       nicheData ? nicheData.name : null,
       aiSettings,  // Pass AI settings from niche
       req.userId,  // Pass userId for database persistence
-      { autoMode, autoApprove, pace: ['calm', 'normal', 'fast'].includes(req.body.pace) ? req.body.pace : null }
+      { autoMode, autoApprove, pace: ['calm', 'normal', 'fast'].includes(req.body.pace) ? req.body.pace : null, matchMode: ['lenient', 'balanced', 'strict'].includes(req.body.matchMode) ? req.body.matchMode : null, editStyle: ['documentary', 'kinetic', 'cinematic', 'calm'].includes(req.body.editStyle) ? req.body.editStyle : null }
     );
     
     console.log('✅ jobs.routes.js - Job created:', {
