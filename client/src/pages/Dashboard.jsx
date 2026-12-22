@@ -5,12 +5,16 @@ import { useJob } from "../features/job/useJob";
 import { JobForm } from "../features/job/JobForm";
 import { JobStatus } from "../features/job/JobStatus";
 import { VideoPreview } from "../features/preview/VideoPreview";
+import { Film, Plus, LogOut, Sparkles, Layers, Clapperboard, Lightbulb, Library, Image as ImageIcon, Target, Settings as SettingsIcon } from "lucide-react";
+import { SceneEditor } from "../features/scenes/SceneEditor";
 import { SceneManifest } from "../features/visualizer/SceneManifest";
 import { VideoLibrary } from "../features/library/VideoLibrary";
 import { AssetBrowser } from "../features/assets/AssetBrowser";
 import { NicheManagement } from "../features/niches/NicheManagement";
 import { Settings } from "../features/settings/Settings";
 import { ContentLibrary } from "../features/content/ContentLibrary";
+import CustomVideoBuilder from "../features/custom-video/CustomVideoBuilder";
+import { BatchQueue } from "../features/batch/BatchQueue";
 
 const ACTIVE_STATES = [
   "CREATED",
@@ -22,12 +26,14 @@ const ACTIVE_STATES = [
 ];
 
 const TABS = [
-  { id: "create", label: "Create", icon: "✨" },
-  { id: "ideas", label: "Ideas", icon: "💡" },
-  { id: "library", label: "Library", icon: "📚" },
-  { id: "assets", label: "Assets", icon: "🎨" },
-  { id: "niches", label: "Niches", icon: "🎯" },
-  { id: "settings", label: "Settings", icon: "⚙️" },
+  { id: "create", label: "Create", icon: Sparkles },
+  { id: "batch", label: "Batch", icon: Layers },
+  { id: "custom", label: "Custom", icon: Clapperboard },
+  { id: "ideas", label: "Ideas", icon: Lightbulb },
+  { id: "library", label: "Library", icon: Library },
+  { id: "assets", label: "Assets", icon: ImageIcon },
+  { id: "niches", label: "Niches", icon: Target },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export default function Dashboard() {
@@ -52,113 +58,84 @@ export default function Dashboard() {
     navigate('/login');
   };
 
+  const activeIndex = Math.max(0, TABS.findIndex((t) => t.id === activeTab));
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-indigo-50/50">
-      {/* Animated background gradient - reduced on mobile for performance */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-1/2 -right-1/2 w-[800px] sm:w-[1000px] h-[800px] sm:h-[1000px] rounded-full bg-gradient-to-br from-indigo-200/20 via-purple-200/20 to-pink-200/20 blur-3xl animate-pulse" />
-        <div className="absolute -bottom-1/2 -left-1/2 w-[800px] sm:w-[1000px] h-[800px] sm:h-[1000px] rounded-full bg-gradient-to-tr from-blue-200/20 via-cyan-200/20 to-teal-200/20 blur-3xl animate-pulse" style={{ animationDelay: '1s' }} />
+    <div className="min-h-screen relative">
+      <div className="vp-backdrop" aria-hidden="true">
+        <div className="vp-orb vp-orb-1" />
+        <div className="vp-orb vp-orb-2" />
+        <div className="vp-orb vp-orb-3" />
       </div>
 
-      <div className="relative max-w-7xl mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-4 sm:py-8 lg:py-12 safe-padding">
-        {/* Premium Header */}
-        <header className="mb-6 sm:mb-8 lg:mb-12 fade-in">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-            <div className="space-y-1 sm:space-y-2">
-              <div className="flex items-center gap-2 sm:gap-3">
-                <button
-                  onClick={() => navigate('/')}
-                  className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/50 shine hover:scale-110 transition-transform cursor-pointer"
-                >
-                  <svg className="w-6 h-6 sm:w-7 sm:h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                  </svg>
-                </button>
-                <div>
-                  <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
-                    <span className="gradient-text">Visay</span>
-                  </h1>
-                  <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                    AI-Powered Video Generation
-                  </p>
-                </div>
-              </div>
-            </div>
-            
+      <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-4 sm:py-8 lg:py-10">
+        <header className="mb-6 sm:mb-8 vp-rise">
+          <div className="flex items-center justify-between gap-3">
+            <button onClick={() => navigate('/')} className="group flex items-center gap-3 text-left" aria-label="Visay home">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-cyan-400 shadow-lg shadow-violet-500/30 transition-transform duration-300 group-hover:scale-105 group-hover:rotate-3">
+                <Film size={22} className="text-white" />
+              </span>
+              <span>
+                <span className="block text-xl font-bold tracking-tight gradient-text">Visay</span>
+                <span className="block text-xs font-medium text-zinc-500">Script in, finished video out</span>
+              </span>
+            </button>
+
             <div className="flex items-center gap-2 sm:gap-3">
-              {/* User info */}
-              <div className="glass border border-white/50 rounded-xl px-3 sm:px-4 py-2 shadow-lg">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center">
-                    <span className="text-white text-xs sm:text-sm font-bold">
-                      {user?.username?.[0]?.toUpperCase() || 'U'}
-                    </span>
-                  </div>
-                  <div className="hidden sm:block">
-                    <p className="text-xs font-semibold text-slate-900">{user?.username}</p>
-                    <p className="text-[10px] text-slate-500 capitalize">{user?.tier} tier</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Logout button */}
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-red-600 bg-white/80 backdrop-blur-sm hover:bg-red-50 border border-slate-200/50 hover:border-red-300 rounded-xl transition-all duration-200 hover:shadow-lg hover:scale-105 mobile-tap-highlight"
-              >
-                <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-                <span className="hidden sm:inline">Logout</span>
-              </button>
-
               {showReset && activeTab === "create" && (
-                <button
-                  onClick={reset}
-                  className="group flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 bg-white/80 backdrop-blur-sm hover:bg-white border border-slate-200/50 rounded-xl transition-all duration-200 hover:shadow-lg hover:scale-105 mobile-tap-highlight"
-                >
-                  <svg className="w-3 h-3 sm:w-4 sm:h-4 transition-transform group-hover:-translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                  </svg>
-                  <span className="hidden sm:inline">New Project</span>
-                  <span className="sm:hidden">New</span>
+                <button onClick={reset} className="vp-btn vp-btn-ghost vp-btn-sm">
+                  <Plus size={14} /> <span className="hidden sm:inline">New project</span><span className="sm:hidden">New</span>
                 </button>
               )}
+              <div className="glass flex items-center gap-2 rounded-xl border border-white/10 px-3 py-1.5">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 text-xs font-bold text-white">
+                  {user?.username?.[0]?.toUpperCase() || 'U'}
+                </span>
+                <span className="hidden sm:block leading-tight">
+                  <span className="block text-xs font-semibold text-zinc-900">{user?.username}</span>
+                  <span className="block text-[10px] capitalize text-zinc-500">{user?.tier} tier</span>
+                </span>
+              </div>
+              <button onClick={handleLogout} className="vp-btn vp-btn-ghost vp-btn-sm" aria-label="Log out">
+                <LogOut size={14} /> <span className="hidden sm:inline">Log out</span>
+              </button>
             </div>
           </div>
         </header>
 
-        {/* Premium Tab Navigation */}
-        <nav className="mb-4 sm:mb-6 lg:mb-8 fade-in" style={{ animationDelay: '0.1s' }}>
-          <div className="glass border border-white/50 rounded-2xl p-1.5 sm:p-2 shadow-xl">
-            <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-thin hide-scrollbar smooth-scroll snap-x snap-mandatory">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => !isActive && setActiveTab(tab.id)}
-                  disabled={isActive && tab.id !== "create"}
-                  className={`
-                    group relative flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-3 text-xs sm:text-sm font-medium rounded-xl transition-all duration-200 whitespace-nowrap snap-start mobile-tap-highlight flex-shrink-0
-                    ${activeTab === tab.id
-                      ? "bg-gradient-to-r from-indigo-500 to-purple-500 text-white shadow-lg shadow-indigo-500/50"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-                    }
-                    ${isActive && tab.id !== "create" ? "opacity-40 cursor-not-allowed" : "hover:scale-105"}
-                  `}
-                >
-                  <span className="text-base sm:text-lg">{tab.icon}</span>
-                  <span className="hidden sm:inline">{tab.label}</span>
-                  {activeTab === tab.id && (
-                    <span className="absolute inset-0 rounded-xl bg-white/20 animate-pulse" />
-                  )}
-                </button>
-              ))}
+        <nav className="mb-6 sm:mb-8 vp-rise" style={{ '--d': '80ms' }} aria-label="Sections">
+          <div className="glass relative rounded-2xl border border-white/10 p-1.5">
+            <div className="relative flex gap-1 overflow-x-auto hide-scrollbar">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 shadow-lg shadow-violet-600/30 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{ width: `${100 / TABS.length}%`, transform: `translateX(${activeIndex * 100}%)` }}
+              />
+              {TABS.map((tab) => {
+                const Icon = tab.icon;
+                const selected = activeTab === tab.id;
+                const locked = isActive && tab.id !== "create";
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => !locked && setActiveTab(tab.id)}
+                    disabled={locked}
+                    aria-current={selected ? 'page' : undefined}
+                    className={`relative z-10 flex flex-1 min-w-[3rem] items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-300 ${
+                      selected ? 'text-white' : 'text-zinc-500 hover:text-zinc-900'
+                    } ${locked ? 'opacity-40 cursor-not-allowed' : ''}`}
+                  >
+                    <Icon size={16} />
+                    <span className="hidden md:inline">{tab.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </nav>
 
         {/* Tab Content */}
-        <main className="fade-in" style={{ animationDelay: '0.2s' }}>
+        <main key={activeTab} className="vp-tab-panel">
           {activeTab === "create" && (
             <div className="space-y-4 sm:space-y-6">
               {/* Script input */}
@@ -187,8 +164,15 @@ export default function Dashboard() {
                 </div>
               )}
 
+              {/* Swap any scene's visual after the video is done */}
+              {job?.status === "COMPLETE" && showScenes && (
+                <div className="glass border border-white/50 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 shadow-xl">
+                  <SceneEditor job={job} onRefresh={refreshJob} />
+                </div>
+              )}
+
               {/* Visual contract inspector */}
-              {showScenes && (
+              {showScenes && job?.status !== "COMPLETE" && (
                 <div className="glass border border-white/50 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 shadow-xl">
                   <SceneManifest scenes={job.scenes} isActive={isActive} />
                 </div>
@@ -199,6 +183,18 @@ export default function Dashboard() {
           {activeTab === "ideas" && (
             <div className="glass border border-white/50 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 shadow-xl">
               <ContentLibrary />
+            </div>
+          )}
+
+          {activeTab === "batch" && (
+            <div className="glass border border-white/50 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 shadow-xl">
+              <BatchQueue />
+            </div>
+          )}
+
+          {activeTab === "custom" && (
+            <div className="glass border border-white/50 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 shadow-xl">
+              <CustomVideoBuilder />
             </div>
           )}
 

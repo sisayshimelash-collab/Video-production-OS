@@ -14,7 +14,3 @@ CREATE TABLE IF NOT EXISTS custom_voices (
   INDEX idx_active (is_active)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Add some example custom voices (optional)
-INSERT IGNORE INTO custom_voices (name, voice_id, provider, description) VALUES
-('Custom Voice 1', '0327fdb5da9e4fd782899a8058c8ae2b', 'fish-audio', 'Deep male narrator'),
-('Custom Voice 2', 'c5f56a6cc2ec4fa8920cb4c5889a3fb7', 'fish-audio', 'Smooth female voice');

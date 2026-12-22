@@ -1054,10 +1054,27 @@ function parseTwoPassResponse(rawText, expectedCount, log) {
     .trim();
 
   const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-
-  if (start === -1 || end === -1) {
+  
+  if (start === -1) {
     throw new Error("Two-pass response did not contain a JSON object");
+  }
+
+  // Find the matching closing brace by counting braces
+  let braceCount = 0;
+  let end = -1;
+  
+  for (let i = start; i < cleaned.length; i++) {
+    if (cleaned[i] === '{') braceCount++;
+    if (cleaned[i] === '}') braceCount--;
+    
+    if (braceCount === 0) {
+      end = i;
+      break;
+    }
+  }
+  
+  if (end === -1) {
+    throw new Error("Two-pass response has unclosed JSON object");
   }
 
   const jsonSlice = cleaned.slice(start, end + 1);

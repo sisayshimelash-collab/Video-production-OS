@@ -173,25 +173,32 @@ export function AuthProvider({ children }) {
 
   // Get valid access token (refresh if needed)
   const getAccessToken = async () => {
-    if (!accessToken) {
+    // Always read from localStorage to get the most recent token
+    const currentToken = localStorage.getItem('accessToken');
+    const currentRefreshToken = localStorage.getItem('refreshToken');
+    
+    if (!currentToken) {
       throw new Error('No access token');
     }
 
     // Check if token is about to expire (within 1 minute)
     try {
-      const decoded = jwtDecode(accessToken);
+      const decoded = jwtDecode(currentToken);
       const expiresIn = decoded.exp * 1000 - Date.now();
       
-      if (expiresIn < 60000 && refreshToken) {
+      if (expiresIn < 60000 && currentRefreshToken) {
         // Token expires soon, refresh it
-        return await refreshAccessToken(refreshToken);
+        console.log('🔄 Token expiring soon, refreshing...');
+        const newToken = await refreshAccessToken(currentRefreshToken);
+        return newToken;
       }
       
-      return accessToken;
+      return currentToken;
     } catch (error) {
       // If decoding fails, try to refresh
-      if (refreshToken) {
-        return await refreshAccessToken(refreshToken);
+      if (currentRefreshToken) {
+        console.log('⚠️ Token decode failed, attempting refresh...');
+        return await refreshAccessToken(currentRefreshToken);
       }
       throw error;
     }

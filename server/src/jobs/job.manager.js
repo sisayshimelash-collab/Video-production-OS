@@ -16,13 +16,16 @@ const { NotFoundError } = require('../lib/errors');
  * AUDIO-FIRST FLOW:
  *   CREATED → PARSING → GENERATING_VOICE → FETCHING_ASSETS → RENDERING → COMPLETE
  *
+ * CUSTOM SCENES FLOW:
+ *   CREATED → GENERATING_VOICE → RENDERING → COMPLETE
+ *
  * Terminal states: COMPLETE, FAILED, CANCELLED
  */
 const STATE_TRANSITIONS = {
-  CREATED: ['PARSING', 'CANCELLED'],
+  CREATED: ['PARSING', 'GENERATING_VOICE', 'CANCELLED'], // Allow direct to GENERATING_VOICE for custom scenes
   PARSING: ['KEYWORD_REVIEW', 'GENERATING_VOICE', 'FAILED', 'CANCELLED'], // ← Allow KEYWORD_REVIEW or skip to GENERATING_VOICE
   KEYWORD_REVIEW: ['GENERATING_VOICE', 'FAILED', 'CANCELLED'], // ← New state for keyword approval
-  GENERATING_VOICE: ['FETCHING_ASSETS', 'FAILED', 'CANCELLED'], // ← Changed to allow FETCHING_ASSETS
+  GENERATING_VOICE: ['FETCHING_ASSETS', 'RENDERING', 'FAILED', 'CANCELLED'], // Allow direct to RENDERING for custom scenes
   FETCHING_ASSETS: ['RENDERING', 'FAILED', 'CANCELLED'], // ← Changed to allow RENDERING
   RENDERING: ['COMPLETE', 'FAILED', 'CANCELLED'],
   COMPLETE: [],
@@ -73,9 +76,11 @@ function persistJob(job) {
  * @param {number|null} nicheId           - Niche ID from database (optional)
  * @param {string|null} nicheName         - Niche name for display (optional)
  * @param {Object|null} aiSettings        - AI generation settings from niche (optional)
+ * @param {number|null} userId            - Owner
+ * @param {Object}      options           - { autoMode, autoApprove } zero-config flags
  * @returns {Object} The created job object
  */
-function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null, aiSettings = null) {
+function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null, aiSettings = null, userId = null, options = {}) {
   const id = nanoid();
   const now = new Date().toISOString();
 
@@ -93,6 +98,13 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     customPrompt,      // stored so pipeline can pass to Gemini enrichment
     nicheId,           // stored for analytics and prompt usage tracking
     nicheName,         // stored for display in UI
+    userId,            // stored for database persistence and user isolation
+
+    // Zero-config mode: pipeline derives a creative brief (preset, voice, mode,
+    // caption style, visual guidance) from the script and skips KEYWORD_REVIEW.
+    autoMode: options.autoMode === true,
+    autoApprove: options.autoApprove === true,
+    brief: null,
     
     // AI Image Generation settings (from niche)
     assetSource: aiSettings?.visualMode || 'stock',
@@ -119,6 +131,7 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
 
   logger.info({ 
     jobId: id, 
+    userId,
     videoMode, 
     useWikimedia, 
     allowQuoteCards, 
@@ -128,6 +141,78 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     assetSource: job.assetSource,
     hasCharacterDescription: !!job.characterDescription
   }, 'Job created');
+  return job;
+}
+
+/**
+ * Creates a new custom scenes job (user uploads their own images/videos per scene).
+ * Simplified flow: TTS generation → Rendering (no script parsing, asset fetching, etc.)
+ *
+ * @param {Array} scenes - Array of {text, filePath, fileType}
+ * @param {string|null} voiceModel - TTS voice model
+ * @param {string|null} ttsProvider - TTS provider (edge-tts, fish-audio)
+ * @param {number|null} userId - User ID
+ * @returns {Object} The created job
+ */
+function createCustomScenesJob(scenes, voiceModel = null, ttsProvider = null, userId = null) {
+  const id = nanoid();
+  const now = new Date().toISOString();
+
+  // Transform scenes into expected format
+  const formattedScenes = scenes.map((scene, index) => ({
+    index,
+    text: scene.text.trim(),
+    customAsset: {
+      filePath: scene.filePath,
+      fileType: scene.fileType
+    },
+    // Placeholder values - will be filled by TTS
+    audioPath: null,
+    actualDuration: null,
+    estimatedDuration: null
+  }));
+
+  const job = {
+    id,
+    status: 'CREATED',
+    createdAt: now,
+    updatedAt: now,
+    customScenes: true,  // Flag to indicate custom scenes mode
+    scenes: formattedScenes,
+    voiceModel,
+    ttsProvider,
+    userId,
+    videoMode: 'custom',  // Special mode for custom scenes
+    
+    // Not needed for custom scenes
+    script: null,
+    useWikimedia: false,
+    allowQuoteCards: false,
+    customPrompt: null,
+    nicheId: null,
+    nicheName: null,
+    assetSource: 'custom',
+    
+    outputPath: null,
+    thumbnailPath: null,
+    error: null,
+    progress: {
+      stage: null,
+      percent: 0,
+      message: 'Custom video job created',
+    },
+  };
+
+  ensureJobDirs(id);
+  persistJob(job);
+
+  logger.info({ 
+    jobId: id, 
+    userId,
+    sceneCount: scenes.length,
+    customScenes: true
+  }, 'Custom scenes job created');
+  
   return job;
 }
 
@@ -680,6 +765,7 @@ function deleteJob(jobId) {
 
 module.exports = {
   createJob,
+  createCustomScenesJob,  // NEW: For custom scene-by-scene videos
   getJob,
   transitionJob,
   failJob,

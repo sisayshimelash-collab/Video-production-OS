@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import api, { fetchNiches } from '../../lib/api'
+import { VoicePicker } from '../voices/VoicePicker'
+import { TopicToScript } from './TopicToScript'
 
 const PLACEHOLDER = `Paste your video script here.
 
@@ -98,6 +100,8 @@ const TTS_PROVIDERS = [
  */
 export function JobForm({ onSubmit, disabled }) {
   const [script, setScript]         = useState('')
+  const [voicePick, setVoicePick]   = useState({ provider: null, voice: null }) // zero-config voice choice (null = AI picks)
+  const [autoMode, setAutoMode]     = useState(true) // zero-config: AI chooses niche/voice/style from the script
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
   const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
@@ -166,6 +170,14 @@ export function JobForm({ onSubmit, disabled }) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
+      if (autoMode) {
+        // Zero-config: send ONLY the script; the server derives everything else.
+        const autoJob = { script: trimmed, auto: true }
+        if (voicePick.provider) autoJob.ttsProvider = voicePick.provider
+        if (voicePick.voice) autoJob.voiceModel = voicePick.voice
+        onSubmit(autoJob)
+        return
+      }
       const jobData = { 
         script: trimmed, 
         voiceModel: selectedNicheId === 'custom' ? voiceModel : null, // Only send if custom
@@ -198,6 +210,8 @@ export function JobForm({ onSubmit, disabled }) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
+      <TopicToScript disabled={disabled} onGenerated={(r) => setScript(r.script)} />
+
       {/* Script textarea */}
       <div className="relative">
         <textarea
@@ -227,6 +241,31 @@ export function JobForm({ onSubmit, disabled }) {
         </div>
       </div>
 
+      {/* Zero-config toggle */}
+      <label className="flex items-start gap-3 bg-emerald-50 border border-emerald-100 rounded-lg px-4 py-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={autoMode}
+          onChange={(e) => setAutoMode(e.target.checked)}
+          disabled={disabled}
+          className="mt-0.5"
+        />
+        <span>
+          <span className="block text-xs font-semibold text-emerald-900">
+            Auto — let AI handle everything (recommended)
+          </span>
+          <span className="block text-xs text-emerald-800/80 mt-0.5">
+            Detects the topic and style, picks voice, visuals, captions and animations, and skips the keyword review.
+            Untick to choose a niche, voice and mode yourself.
+          </span>
+        </span>
+      </label>
+
+      {autoMode && (
+        <VoicePicker value={voicePick} onChange={setVoicePick} disabled={disabled} />
+      )}
+
+      {!autoMode && (<>
       {/* Niche/Channel Selector */}
       <div className="bg-purple-50 border border-purple-100 rounded-lg px-4 py-3 space-y-3">
         <div className="flex items-center justify-between">
@@ -591,6 +630,8 @@ export function JobForm({ onSubmit, disabled }) {
           </button>
         </div>
       </div>
+
+      </>)}
 
       <button
         type="submit"

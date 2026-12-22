@@ -12,6 +12,11 @@ const unsplashProvider = require("./providers/unsplash.provider");
 const wikimediaProvider = require("./providers/wikimedia.provider");
 const { EntityCacheService } = require("../entity/entity-cache.service");
 const aiGeneration = require("../image-gen/ai-generation.service"); // NEW: AI generation
+const { rankCandidates, bestScore, WEAK_THRESHOLD } = require("../director/relevance");
+const { buildTextCardAsset, genericQueriesFor, reviewScenes } = require("../director/scene-director");
+const { visionReview } = require("../director/vision-check");
+const { planCitedQuotes, buildCitedQuoteAsset } = require("../quotes/quote-detector");
+const { planIntentCards, buildIntentCardAsset } = require("../profile/profile-strategy");
 
 /**
  * Resource Manager — Asset Router
@@ -108,6 +113,18 @@ async function fetchCandidatesWithFallbackKeywords(scene, log) {
       count: candidates.length,
       providers: [...new Set(candidates.map(c => c.provider))]
     }, "Primary keywords found assets");
+
+    // DIRECTOR: results exist but none look relevant -> also search the fallback
+    // keywords and rank everything together (one extra call, only for weak results).
+    if (hasFallback && bestScore(candidates, scene) < WEAK_THRESHOLD) {
+      log.info({ primaryKeywords, fallbackKeywords }, "Director: primary results look weak - widening with fallback keywords");
+      const extra = await fetchAssetCandidates(fallbackKeywords, log);
+      if (extra.length > 0) {
+        const seen = new Set(candidates.map((c) => `${c.provider}:${c.providerId}`));
+        const merged = [...candidates, ...extra.filter((c) => !seen.has(`${c.provider}:${c.providerId}`))];
+        return { candidates: merged, keywordsUsed: 'primary+fallback', fallbackAttempted: true };
+      }
+    }
     return { candidates, keywordsUsed: 'primary', fallbackAttempted: false };
   }
   
@@ -275,34 +292,19 @@ function buildPrimitiveAsset(scene) {
  * @returns {Promise<AssetRef|Object>} Generic image asset or quote card as last resort
  */
 async function buildFallbackAsset(scene, query, fallbackReason, log, useWikimedia = true, allowQuoteCards = false) {
-  // Try generic fallback searches based on common themes
-  const genericQueries = [
-    "abstract background",
-    "nature landscape",
-    "technology modern",
-    "business professional",
-    "cinematic scene",
-    // NEW: Ultra-generic last-resort queries that should ALWAYS return results
-    "dramatic sky clouds",
-    "ocean water waves",
-    "mountain landscape vista",
-    "city lights night",
-    "forest trees nature"
-  ];
-  
-  // Try each generic query
+  // DIRECTOR: relaxed versions of THIS scene first, then style-themed generics.
+  // (Previously a fixed list of unrelated stock like "ocean water waves".)
+  const genericQueries = genericQueriesFor(scene);
+
   for (const genericQuery of genericQueries) {
     try {
       const candidates = await fetchStandardImageCandidates(genericQuery, log, useWikimedia);
       if (candidates.length > 0) {
-        const chosen = candidates[0]; // Use first result
+        const chosen = rankCandidates(candidates, scene)[0];
         log.info(
           { originalQuery: query, fallbackQuery: genericQuery, provider: chosen.provider },
           "Found generic fallback image - attempting download"
         );
-        
-        // Return the asset candidate - it will be downloaded by the caller
-        // This matches the return format expected by callers
         return {
           type: "image",
           provider: chosen.provider,
@@ -310,6 +312,7 @@ async function buildFallbackAsset(scene, query, fallbackReason, log, useWikimedi
           url: chosen.url,
           width: chosen.width,
           height: chosen.height,
+          alt: chosen.alt,
           source: "stock_generic_fallback",
           fallbackReason,
           originalQuery: query,
@@ -317,48 +320,17 @@ async function buildFallbackAsset(scene, query, fallbackReason, log, useWikimedi
         };
       }
     } catch (err) {
-      // Continue to next generic query
       log.debug({ genericQuery, err: err.message }, "Generic fallback failed, trying next");
     }
   }
-  
-  // If even generic searches fail, check if quote cards are allowed
-  if (!allowQuoteCards) {
-    log.error(
-      { query, fallbackReason, attemptedQueries: genericQueries.length },
-      "⚠️ ALL FALLBACK ATTEMPTS FAILED - returning black screen (quote cards disabled)"
-    );
-    
-    // Return black screen marker
-    return {
-      type: "primitive",
-      primitive: "black_screen",
-      fallbackQuery: query,
-      fallbackReason: `${fallbackReason}_all_generic_failed_no_quote`,
-      source: "primitive",
-      localPath: null,
-    };
-  }
-  
-  // Quote cards allowed - use as absolute last resort
+
+  // GUARANTEED LAST RESORT: an animated title card with the scene's key phrase.
+  // Never a black screen (and independent of the legacy allowQuoteCards flag).
   log.warn(
-    { query, fallbackReason },
-    "All fallback attempts failed - using quote card"
+    { query, fallbackReason, attemptedQueries: genericQueries.length },
+    "All fallback searches failed - using generated title card"
   );
-  
-  const quote = scene.text.length > 400 
-    ? scene.text.slice(0, 397) + "..." 
-    : scene.text;
-    
-  return {
-    type: "primitive",
-    primitive: "quote_card",
-    componentData: { quote, author: "" },
-    fallbackQuery: query,
-    fallbackReason: `${fallbackReason}_all_generic_failed`,
-    source: "primitive",
-    localPath: null,
-  };
+  return buildTextCardAsset(scene, `${fallbackReason}_all_generic_failed`);
 }
 
 /**
@@ -378,14 +350,8 @@ async function downloadFallbackAsset(scene, fallbackAsset, assetDir, sceneLog) {
     sceneLog.info({ fallbackPath, fallbackQuery: fallbackAsset.fallbackQuery }, "Fallback asset downloaded successfully");
     return { ...fallbackAsset, localPath: fallbackPath };
   } catch (downloadErr) {
-    sceneLog.error({ err: downloadErr.message }, "Fallback asset download failed - using black screen");
-    return {
-      type: "primitive",
-      primitive: "black_screen",
-      fallbackReason: "fallback_download_failed",
-      source: "primitive",
-      localPath: null,
-    };
+    sceneLog.error({ err: downloadErr.message }, "Fallback asset download failed - using generated title card");
+    return buildTextCardAsset(scene, "fallback_download_failed");
   }
 }
 
@@ -616,11 +582,13 @@ async function fetchAssetCandidates(query, log) {
 
 // ─── De-duplication ───────────────────────────────────────────────────────────
 
-function pickUnusedCandidate(candidates, usedIds) {
-  const fresh = candidates.find(
+function pickUnusedCandidate(candidates, usedIds, scene = null) {
+  // With scene context, best-matching candidates come first (provider order breaks near-ties).
+  const ranked = scene ? rankCandidates(candidates, scene) : candidates;
+  const fresh = ranked.find(
     (ref) => !usedIds.has(`${ref.provider}:${ref.providerId}`),
   );
-  return fresh || candidates[0];
+  return fresh || ranked[0];
 }
 
 // ─── Downloader ───────────────────────────────────────────────────────────────
@@ -673,7 +641,7 @@ async function downloadAsset(
   // Add User-Agent header for Wikimedia downloads to avoid 403 Forbidden
   // This is critical: Wikimedia blocks requests without User-Agent
   if (provider === 'wikimedia' || url.includes('wikimedia.org')) {
-    axiosConfig.headers['User-Agent'] = 'VideoProductionOS/1.0 (contact@sisayshimelash@gmail.com)';
+    axiosConfig.headers['User-Agent'] = config.wikimedia.userAgent;
   }
 
   const response = await axios.get(url, axiosConfig);
@@ -771,6 +739,44 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
     },
     "Asset strategy resolved",
   );
+
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // 🚀 PHASE 1: Try Article Screenshot (NEW - FREE VISUAL MATCHING!)
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Try to generate video from article screenshots first (best visual relevance)
+  // Only for STOCK strategy (not primitives or image_pan historical content)
+  
+  if (strategy === 'STOCK' && config.features?.articleScreenshots !== false) {
+    try {
+      const { generateArticleVideo } = require('../screenshots/article-screenshot.service');
+      
+      sceneLog.info('🎯 Attempting article screenshot generation (Phase 1 feature)');
+      
+      const articleAsset = await generateArticleVideo(
+        scene.text,                    // Use narration text for search
+        scene.index,
+        scene.actualDuration || 5,     // Target duration
+        jobId,
+        sceneLog
+      );
+      
+      if (articleAsset) {
+        sceneLog.info({ source: 'article_screenshot' }, '✅ Using article screenshot video');
+        sceneTracking.provider = 'article_screenshot';
+        
+        return {
+          ...scene,
+          assets: [articleAsset],
+          sceneTracking
+        };
+      } else {
+        sceneLog.info('⚠️ Article screenshot failed, falling back to stock footage');
+      }
+      
+    } catch (error) {
+      sceneLog.warn({ error: error.message }, '⚠️ Article screenshot error, using stock fallback');
+    }
+  }
 
   // ── ENTITY-AWARE ROUTING: Check for detected entities (REQ-4.1, REQ-4.2, REQ-4.3) ──
   // NEW: Support both batchDetectEntities (scene.entityDetection) and Gemini-provided entities (scene.visualContract)
@@ -898,7 +904,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
           const assetDir = path.join(config.storage.jobs, jobId, "assets");
           fs.mkdirSync(assetDir, { recursive: true });
 
-          const chosen = pickUnusedCandidate(candidates, usedIds);
+          const chosen = pickUnusedCandidate(candidates, usedIds, scene);
           const chosenKey = `${chosen.provider}:${chosen.providerId}`;
           usedIds.add(chosenKey);
 
@@ -1006,7 +1012,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
     const { candidates, keywordsUsed, fallbackAttempted } = await fetchCandidatesWithFallbackKeywords(scene, sceneLog);
 
     if (candidates.length > 0) {
-      const chosen = pickUnusedCandidate(candidates, usedIds);
+      const chosen = pickUnusedCandidate(candidates, usedIds, scene);
       const chosenKey = `${chosen.provider}:${chosen.providerId}`;
       usedIds.add(chosenKey);
 
@@ -1054,7 +1060,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
           );
 
           if (imageCandidates.length > 0) {
-            const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
+            const imageChosen = pickUnusedCandidate(imageCandidates, usedIds, scene);
             const imageKey = `${imageChosen.provider}:${imageChosen.providerId}`;
             usedIds.add(imageKey);
 
@@ -1149,7 +1155,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
       return [primitiveAsset];
     }
 
-    const chosen = pickUnusedCandidate(candidates, usedIds);
+    const chosen = pickUnusedCandidate(candidates, usedIds, scene);
     const chosenKey = `${chosen.provider}:${chosen.providerId}`;
     usedIds.add(chosenKey);
 
@@ -1195,7 +1201,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
       return [downloadedAsset];
     }
 
-    const chosen = pickUnusedCandidate(candidates, usedIds);
+    const chosen = pickUnusedCandidate(candidates, usedIds, scene);
     const chosenKey = `${chosen.provider}:${chosen.providerId}`;
     usedIds.add(chosenKey);
 
@@ -1242,7 +1248,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
     return [downloadedAsset];
   }
 
-  const chosen = pickUnusedCandidate(candidates, usedIds);
+  const chosen = pickUnusedCandidate(candidates, usedIds, scene);
   const chosenKey = `${chosen.provider}:${chosen.providerId}`;
 
   if (usedIds.has(chosenKey)) {
@@ -1302,7 +1308,7 @@ async function fetchSceneAssets(scene, jobId, usedIds, log, modeConfig = null, u
         return [downloadedAsset];
       }
 
-      const imageChosen = pickUnusedCandidate(imageCandidates, usedIds);
+      const imageChosen = pickUnusedCandidate(imageCandidates, usedIds, scene);
       const imageKey = `${imageChosen.provider}:${imageChosen.providerId}`;
       usedIds.add(imageKey);
 
@@ -1383,8 +1389,59 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
     );
   }
 
+  // CITED QUOTES: quotations with a NAMED speaker in the script become typeset quote cards
+  // (capped share, never adjacent). No stock search needed for those scenes.
+  const citedPlan = new Map(
+    config.features?.citedQuotes === false
+      ? []
+      : planCitedQuotes(scenes).map((p) => [p.sceneIndex, p.quote]),
+  );
+  if (citedPlan.size) log.info({ scenes: [...citedPlan.keys()] }, "Cited-quote cards planned");
+
+  // SCRIPT PROFILE: scenes about DATA become a big-number stat card, abstract CONCEPT/EMOTION scenes
+  // with nothing concrete to show become a headline card (capped share, never adjacent).
+  const intentPlan = new Map(
+    config.features?.adaptiveProfile === false
+      ? []
+      : planIntentCards(scenes, { skip: new Set(citedPlan.keys()) }).map((p) => [p.sceneIndex, p]),
+  );
+  if (intentPlan.size) log.info({ scenes: [...intentPlan.keys()] }, "Intent cards planned");
+
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
+
+    if (citedPlan.has(i)) {
+      const q = citedPlan.get(i);
+      counts.cited_quote = (counts.cited_quote || 0) + 1;
+      updatedScenes.push({
+        ...scene,
+        assets: [buildCitedQuoteAsset(scene, q)],
+        captionsEnabled: false, // the card already shows the words; captions would collide with it
+      });
+      if (onProgress) {
+        onProgress({
+          stage: "fetching_assets",
+          percent: Math.round(((i + 1) / scenes.length) * 100),
+          message: `Scene ${i + 1}/${scenes.length} — quote card`,
+        });
+      }
+      continue;
+    }
+
+    if (intentPlan.has(i)) {
+      const plan = intentPlan.get(i);
+      counts.intent_card = (counts.intent_card || 0) + 1;
+      updatedScenes.push({ ...scene, assets: [buildIntentCardAsset(scene, plan)] });
+      if (onProgress) {
+        onProgress({
+          stage: "fetching_assets",
+          percent: Math.round(((i + 1) / scenes.length) * 100),
+          message: `Scene ${i + 1}/${scenes.length} — ${plan.kind} card`,
+        });
+      }
+      continue;
+    }
+
     const strategy = resolveAssetStrategy(scene);
     counts[strategy] = (counts[strategy] || 0) + 1;
 
@@ -1467,11 +1524,104 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
     { ...counts, placeholderCount },
     "Asset routing complete",
   );
-  return updatedScenes;
+
+  // DIRECTOR: final self-check (files exist, relevance, duplicates, repair with title cards)
+  const { scenes: reviewed, summary } = reviewScenes(updatedScenes, log);
+
+  // DIRECTOR v2: Gemini looks at each chosen visual and re-picks clear mismatches.
+  // Skipped without a key / when disabled; any failure keeps the visuals as they are.
+  let finalScenes = reviewed;
+  if (config.features?.visionCheck !== false && config.gemini?.apiKey) {
+    try {
+      const assetDir = path.join(config.storage.jobs, jobId, "assets");
+      fs.mkdirSync(assetDir, { recursive: true });
+      const { scenes: checked, vision } = await visionReview(reviewed, {
+        apiKey: config.gemini.apiKey,
+        log,
+        workDir: path.join(config.storage.jobs, jobId, "vision"),
+        usedIds,
+        maxRepairs: config.features?.visionMaxRepairs ?? 8,
+        searchCandidates: (query) => fetchStandardImageCandidates(query, log, useWikimedia),
+        downloadCandidate: async (candidate, scn) => {
+          const localPath = path.join(assetDir, `scene_${scn.index}_v2.jpg`);
+          try {
+            await downloadAsset(candidate.url, localPath, log, IMAGE_DOWNLOAD_TIMEOUT_MS, candidate.provider);
+            return localPath;
+          } catch {
+            return null;
+          }
+        },
+      });
+      finalScenes = checked;
+      summary.vision = vision;
+      // fold vision outcomes into the headline counters
+      summary.fallbackCards += vision.replacedWithCard;
+      summary.fallbackScenes.push(...vision.cardScenes);
+      summary.fallbackShare = Math.round(((summary.fallbackCards + summary.repaired) / Math.max(1, summary.total)) * 100) / 100;
+      log.info(vision, "Vision check complete");
+    } catch (err) {
+      log.warn({ err: err.message }, "Vision check failed - keeping visuals as selected");
+    }
+  }
+
+  finalScenes.directorSummary = summary;
+  return finalScenes;
+}
+
+// ─── "Swap this visual" helpers ───────────────────────────────────────────────
+
+const ALTERNATIVES_MAX = 12;
+
+/**
+ * Ranked alternative visuals for one scene (images + videos), best match first.
+ * `query` overrides the scene's own keywords (user typed what they want to see).
+ * Never throws; returns [] when nothing is found or no providers are configured.
+ */
+async function findAlternativeCandidates(scene, { query = null, useWikimedia = true, excludeKeys = new Set(), log }) {
+  const contract = scene.visualContract;
+  const queries = query
+    ? [String(query).trim().slice(0, 120)]
+    : [contract?.assetFallback?.searchKeywords || scene.visualPrompt, contract?.assetFallback?.searchKeywordsFallback]
+        .filter(Boolean)
+        .filter((q, i, a) => a.indexOf(q) === i);
+  const pool = [];
+  const seen = new Set(excludeKeys);
+  for (const q of queries) {
+    const [videos, images] = await Promise.all([
+      fetchVideoCandidates(q, log).catch(() => []),
+      fetchStandardImageCandidates(q, log, useWikimedia).catch(() => []),
+    ]);
+    for (const c of [...images, ...videos]) {
+      const key = `${c.provider}:${c.providerId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pool.push(c);
+    }
+  }
+  const ranked = rankCandidates(pool, query ? { ...scene, searchKeywords: query, visualPrompt: query, visualContract: undefined } : scene);
+  return ranked.slice(0, ALTERNATIVES_MAX);
+}
+
+/** Downloads a chosen candidate for a scene and returns a ready-to-render asset. */
+async function downloadCandidateAsset(scene, candidate, jobId, log, tag = "swap") {
+  const assetDir = path.join(config.storage.jobs, jobId, "assets");
+  fs.mkdirSync(assetDir, { recursive: true });
+  const ext = candidate.type === "video" ? "mp4" : "jpg";
+  const localPath = path.join(assetDir, `scene_${scene.index}_${tag}_${Date.now()}.${ext}`);
+  await downloadAsset(
+    candidate.url,
+    localPath,
+    log,
+    candidate.type === "video" ? VIDEO_DOWNLOAD_TIMEOUT_MS : IMAGE_DOWNLOAD_TIMEOUT_MS,
+    candidate.provider,
+  );
+  return { ...candidate, localPath, source: "user_swap" };
 }
 
 module.exports = {
   fetchSceneAssets,
   fetchAllSceneAssets,
   resolveAssetStrategy,
+  findAlternativeCandidates,
+  downloadCandidateAsset,
 };

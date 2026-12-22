@@ -6,6 +6,10 @@ const config = require("../../config");
 const { RenderError } = require("../../lib/errors");
 const { runFFmpeg } = require("./ffmpeg.helper");
 const { renderPrimitive } = require("./primitive.renderer");
+const { FONT_REGULAR, FONT_BOLD } = require("./font.helper");
+const { burnCaptions } = require("../captions/caption.service");
+const { renderTextCardClip } = require("./textcard.renderer");
+const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -166,6 +170,45 @@ async function getAudioDuration(audioPath, log) {
   });
 }
 
+/**
+ * Extracts the precise duration of a video file using ffprobe.
+ * Used for custom video uploads to enable proper looping.
+ *
+ * @param {string} videoPath - Path to video file
+ * @param {Object} log - Logger instance
+ * @returns {Promise<number>} Duration in seconds (float)
+ */
+async function getVideoDuration(videoPath, log) {
+  const { spawn } = require("child_process");
+  
+  return new Promise((resolve, reject) => {
+    const ffprobe = spawn("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      videoPath
+    ]);
+
+    let output = "";
+    ffprobe.stdout.on("data", (data) => {
+      output += data.toString();
+    });
+
+    ffprobe.on("close", (code) => {
+      if (code !== 0) {
+        reject(new RenderError(`ffprobe failed to read video duration: ${videoPath}`));
+      } else {
+        const duration = parseFloat(output.trim());
+        if (isNaN(duration) || duration <= 0) {
+          reject(new RenderError(`Invalid video duration from ffprobe: ${output}`));
+        } else {
+          resolve(duration);
+        }
+      }
+    });
+  });
+}
+
 // ─── Ken Burns effect ─────────────────────────────────────────────────────────
 
 /**
@@ -308,6 +351,68 @@ async function renderKenBurnsClip(
   log.info({ sceneIndex, preset: preset.name }, "Ken Burns clip rendered (silent)");
 }
 
+// ─── Eased image motion (Ken Burns v2) ────────────────────────────────────────
+
+/**
+ * Motion moves for still images. Every move is a function of progress p = on/N
+ * (0..1) so a 3 s scene and a 20 s scene travel the same distance, eased with
+ * smoothstep so motion starts and ends gently. Window = (iw/zoom x ih/zoom).
+ */
+const EASE = "(on/N)*(on/N)*(3-2*(on/N))";
+const MOTION_MOVES = [
+  { name: "push_in",       z: `1+0.12*${EASE}`,    x: "(iw-iw/zoom)/2",                 y: "(ih-ih/zoom)/2" },
+  { name: "pan_right",     z: "1.12",              x: `(iw-iw/zoom)*${EASE}`,           y: "(ih-ih/zoom)/2" },
+  { name: "pull_out",      z: `1.14-0.12*${EASE}`, x: "(iw-iw/zoom)/2",                 y: "(ih-ih/zoom)/2" },
+  { name: "drift_up",      z: "1.12",              x: "(iw-iw/zoom)/2",                 y: `(ih-ih/zoom)*(1-${EASE})` },
+  { name: "pan_left",      z: "1.12",              x: `(iw-iw/zoom)*(1-${EASE})`,       y: "(ih-ih/zoom)/2" },
+  { name: "diagonal_push", z: `1+0.10*${EASE}`,    x: `(iw-iw/zoom)*(0.7-0.5*${EASE})`, y: `(ih-ih/zoom)*(0.7-0.5*${EASE})` },
+  { name: "drift_down",    z: "1.12",              x: "(iw-iw/zoom)/2",                 y: `(ih-ih/zoom)*${EASE}` },
+];
+
+/** Deterministic per scene, and never the same move for two neighbouring scenes. */
+function pickMotionMove(sceneIndex) {
+  return MOTION_MOVES[Math.abs(Number(sceneIndex) || 0) % MOTION_MOVES.length];
+}
+
+function buildMotionFilter(move, durationSecs, width, height, fps) {
+  const N = Math.max(2, Math.ceil(durationSecs * fps));
+  // Oversampled canvas (cover-cropped to the output aspect) keeps sub-pixel motion smooth.
+  const cw = Math.round((width * 1.5) / 2) * 2;
+  const ch = Math.round((height * 1.5) / 2) * 2;
+  const sub = (e) => e.replace(/\bN\b/g, String(N));
+  return (
+    `scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},setsar=1,` +
+    `zoompan=z='${sub(move.z)}':x='${sub(move.x)}':y='${sub(move.y)}':d=${N}:s=${width}x${height}:fps=${fps},` +
+    `format=yuv420p`
+  );
+}
+
+/**
+ * Still image -> SILENT clip with eased, varied camera motion.
+ * Falls back to the static renderer for very long clips (zoompan cost is O(frames)).
+ */
+async function renderMotionImageClip(imagePath, videoDuration, clipPath, sceneIndex, log, width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fps = OUTPUT_FPS, modeConfig = null) {
+  const maxDuration = modeConfig?.visual?.kenBurnsMaxDuration ?? KB_MAX_DURATION_SECONDS;
+  if (videoDuration > maxDuration) {
+    return renderImageClip(imagePath, videoDuration, clipPath, log, width, height, fps);
+  }
+  const move = pickMotionMove(sceneIndex);
+  log.info({ sceneIndex, move: move.name, videoDuration }, "Rendering image clip with motion (silent)");
+  await runFFmpeg([
+    "-y", "-loop", "1", "-i", imagePath,
+    "-t", String(videoDuration),
+    "-an", "-c:v", "libx264", "-r", String(fps),
+    "-vf", buildMotionFilter(move, videoDuration, width, height, fps),
+    "-pix_fmt", "yuv420p",
+    clipPath,
+  ], log);
+}
+
+/** AI-generated images keep the non-cropping static layout (their composition must stay fully visible). */
+function isAiGeneratedAsset(asset) {
+  return asset.source === "ai_generated" || /^(pollinations|cloudflare|ai)/i.test(String(asset.provider || ""));
+}
+
 // ─── Static image clip ────────────────────────────────────────────────────────
 
 /**
@@ -365,12 +470,17 @@ async function renderImageClip(
 /**
  * Renders stock footage as SILENT video with exact duration.
  * Loops the video if it's shorter than required duration.
+ * Supports speed adjustment and trimming for custom videos.
  *
  * @param {string} videoPath
  * @param {number} stockDuration - Duration of the stock footage file
  * @param {number} targetDuration - Target duration (from audio)
  * @param {string} clipPath
  * @param {Object} log
+ * @param {number} width
+ * @param {number} height
+ * @param {number} fps
+ * @param {Object} editOptions - { speed, trimStart, trimEnd } for custom videos
  */
 async function renderVideoClip(
   videoPath,
@@ -381,21 +491,80 @@ async function renderVideoClip(
   width = OUTPUT_WIDTH,
   height = OUTPUT_HEIGHT,
   fps = OUTPUT_FPS,
+  editOptions = null
 ) {
-  const needsLoop = stockDuration < targetDuration;
   const fillVertical = width < height;
   const scaleFilter = buildScaleFilter(width, height, fillVertical);
 
+  // Apply video editing options if provided (for custom videos)
+  let effectiveDuration = stockDuration;
+  let inputArgs = [];
+  let filterArgs = [];
+
+  if (editOptions) {
+    const { speed = 1.0, trimStart = 0, trimEnd = null } = editOptions;
+
+    // Apply trimming
+    if (trimStart > 0 || trimEnd !== null) {
+      const actualTrimEnd = trimEnd || stockDuration;
+      effectiveDuration = actualTrimEnd - trimStart;
+      
+      log.info({ 
+        trimStart, 
+        trimEnd: actualTrimEnd, 
+        originalDuration: stockDuration, 
+        trimmedDuration: effectiveDuration 
+      }, 'Applying video trim');
+
+      inputArgs.push('-ss', String(trimStart));
+      if (trimEnd !== null) {
+        inputArgs.push('-to', String(actualTrimEnd));
+      }
+    }
+
+    // Apply speed adjustment (affects duration)
+    if (speed !== 1.0) {
+      const speedFilter = `setpts=${1/speed}*PTS`;
+      effectiveDuration = effectiveDuration / speed;
+      
+      log.info({ 
+        speed, 
+        originalDuration: stockDuration, 
+        adjustedDuration: effectiveDuration 
+      }, 'Applying video speed adjustment');
+
+      // Combine speed filter with scale filter
+      if (scaleFilter.isComplex) {
+        filterArgs = ["-filter_complex", scaleFilter.filter + `,${speedFilter}`];
+      } else {
+        filterArgs = ["-vf", scaleFilter.filter + `,${speedFilter}`];
+      }
+    } else {
+      // No speed change, use scale filter as-is
+      filterArgs = scaleFilter.isComplex
+        ? ["-filter_complex", scaleFilter.filter]
+        : ["-vf", scaleFilter.filter];
+    }
+  } else {
+    // No editing options, use scale filter as-is
+    filterArgs = scaleFilter.isComplex
+      ? ["-filter_complex", scaleFilter.filter]
+      : ["-vf", scaleFilter.filter];
+  }
+
+  const needsLoop = effectiveDuration < targetDuration;
+
   if (needsLoop) {
     log.info(
-      { stockDuration, targetDuration, gap: targetDuration - stockDuration },
-      "Stock video shorter than target — looping",
+      { effectiveDuration, targetDuration, gap: targetDuration - effectiveDuration },
+      "Video shorter than target — looping",
     );
   }
 
   const baseArgs = [
     "-y",
     ...(needsLoop ? ["-stream_loop", "-1"] : []),
+    ...inputArgs,  // Add trim args here (before -i)
     "-i",
     videoPath,
     "-t",
@@ -410,11 +579,6 @@ async function renderVideoClip(
     "-pix_fmt",
     "yuv420p",
   ];
-  
-  // Use -filter_complex for complex filters (blur background), -vf for simple filters
-  const filterArgs = scaleFilter.isComplex
-    ? ["-filter_complex", scaleFilter.filter]
-    : ["-vf", scaleFilter.filter];
   
   const args = [...baseArgs, ...filterArgs, clipPath];
 
@@ -478,10 +642,10 @@ async function renderAnimatedStatCard(
       `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
       `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     // Fallback: solid black background
@@ -494,10 +658,10 @@ async function renderAnimatedStatCard(
     filterComplex = 
       `[0:v]` +
       `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
       `[v]`;
   }
 
@@ -570,9 +734,9 @@ async function renderAnimatedTimeline(
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
       `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252@0.8:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     inputArgs = [
@@ -585,9 +749,9 @@ async function renderAnimatedTimeline(
       `[0:v]` +
       `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
       `[v]`;
   }
 
@@ -664,7 +828,7 @@ async function renderAnimatedChart(
   }
 
   // Build filter chain with timed animations
-  let filterComplex = `${filterStart}drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanTitle}:fontcolor=0xffffff:fontsize=48:x=(w-text_w)/2:y=100:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+  let filterComplex = `${filterStart}drawtext=fontfile=${FONT_BOLD}:text=${cleanTitle}:fontcolor=0xffffff:fontsize=48:x=(w-text_w)/2:y=100:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
   // Add bars with counters
   safeEntities.forEach((entity, i) => {
@@ -689,10 +853,10 @@ async function renderAnimatedChart(
     filterComplex += `,drawbox=x=${BAR_AREA_LEFT}:y=${barY}:w=${targetWidth}:h=${BAR_HEIGHT}:color=${color}@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
     // Entity name with visibility
-    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanName}:fontcolor=0xffffff:fontsize=36:x=${BAR_AREA_LEFT - 280}:y=${barY + BAR_HEIGHT / 2 - 18}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+    filterComplex += `,drawtext=fontfile=${FONT_BOLD}:text=${cleanName}:fontcolor=0xffffff:fontsize=36:x=${BAR_AREA_LEFT - 280}:y=${barY + BAR_HEIGHT / 2 - 18}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
     // Animated value counter with visibility
-    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${valueCounter}\\:d}':fontcolor=0xffffff:fontsize=40:x=${BAR_AREA_LEFT + targetWidth + 16}:y=${barY + BAR_HEIGHT / 2 - 20}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+    filterComplex += `,drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${valueCounter}\\:d}':fontcolor=0xffffff:fontsize=40:x=${BAR_AREA_LEFT + targetWidth + 16}:y=${barY + BAR_HEIGHT / 2 - 20}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
   });
 
   // Add trim filter before closing the filter chain
@@ -761,18 +925,18 @@ async function renderAnimatedQuote(
     filterComplex =
       `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.65:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b@0.8:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${width}x${height}:d=${duration}:r=${fps}`];
     filterComplex =
-      `[0:v]drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `[0:v]drawtext=fontfile=${FONT_BOLD}:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200)[v]`;
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200)[v]`;
   }
 
   const args = [
@@ -876,6 +1040,24 @@ async function renderPrimitiveClip(
         width,
         height,
         fps,
+      );
+      break;
+
+    case "cited_quote":
+      await renderCitedQuoteClip(componentData, videoDuration, clipPath, log, width, height, fps, {
+        emphasisAt: locatePhraseTime(scene, componentData.keyPhrase),
+      });
+      break;
+
+    case "text_card":
+      await renderTextCardClip(componentData, videoDuration, clipPath, log, width, height, fps);
+      break;
+
+    case "black_screen":
+      await runFFmpeg(
+        ["-y", "-f", "lavfi", "-i", `color=c=black:s=${width}x${height}:r=${fps}`, "-t", String(videoDuration),
+          "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clipPath],
+        log,
       );
       break;
 
@@ -991,6 +1173,14 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
 
   if (asset.type === "video") {
     const stockDuration = asset.duration || videoDuration;
+    
+    // Extract video editing options for custom videos
+    const editOptions = asset.speed || asset.trimStart || asset.trimEnd ? {
+      speed: asset.speed || 1.0,
+      trimStart: asset.trimStart || 0,
+      trimEnd: asset.trimEnd || null
+    } : null;
+    
     await renderVideoClip(
       asset.localPath,
       stockDuration,
@@ -1000,10 +1190,11 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
       outputWidth,
       outputHeight,
       outputFps,
+      editOptions  // Pass editing options
     );
-  } else if (asset.panEffect) {
-    // image_pan strategy — Ken Burns slow zoom/pan effect
-    await renderKenBurnsClip(
+  } else if (asset.panEffect || (config.features?.imageMotion !== false && !isAiGeneratedAsset(asset))) {
+    // Every real still image moves: eased, varied camera moves (VPOS_IMAGE_MOTION=false for static)
+    await renderMotionImageClip(
       asset.localPath,
       videoDuration,
       clipPath,
@@ -1309,7 +1500,10 @@ async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, 
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
-async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, musicConfig = null) {
+async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, musicConfig = null, options = {}) {
+  // options.onlyScenes: scene indexes to (re)render; every other scene reuses its kept clip when present.
+  // options.outputName: file name inside the job's export folder (default video.mp4).
+  const onlyScenes = Array.isArray(options.onlyScenes) ? new Set(options.onlyScenes) : null;
   // Use mode config resolution if available, fallback to defaults
   const OUTPUT_WIDTH_DYNAMIC = modeConfig?.resolution?.width ?? 1920;
   const OUTPUT_HEIGHT_DYNAMIC = modeConfig?.resolution?.height ?? 1080;
@@ -1359,6 +1553,16 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     
     const clipPath = path.join(clipsDir, `clip_${scene.index}.mp4`);
 
+    // Fast path for "swap this visual": untouched scenes reuse their finished clip (captions already burned in).
+    if (onlyScenes && !onlyScenes.has(scene.index) && fs.existsSync(clipPath) && fs.statSync(clipPath).size > 0) {
+      silentClipPaths.push(clipPath);
+      audioPaths.push(scene.audioPath);
+      if (onProgress) {
+        onProgress({ stage: "rendering", percent: Math.round(((i + 1) / scenes.length) * 90), message: `Reused scene ${i + 1} of ${scenes.length}` });
+      }
+      continue;
+    }
+
     // Per-scene error isolation: a single scene failing (e.g. FFmpeg chokes on
     // unusual characters in a drawtext filter) must NOT abort the whole render.
     // Fall back to a solid black clip of the correct duration so the final
@@ -1383,6 +1587,13 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
       ], log);
     }
 
+    // Burn word-timed captions into the clip (non-fatal on failure)
+    await burnCaptions(clipPath, scene, modeConfig, log, {
+      width: OUTPUT_WIDTH_DYNAMIC,
+      height: OUTPUT_HEIGHT_DYNAMIC,
+      fps: OUTPUT_FPS_DYNAMIC,
+    });
+
     silentClipPaths.push(clipPath);
     audioPaths.push(scene.audioPath);
 
@@ -1395,7 +1606,7 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     }
   }
 
-  const outputPath = path.join(exportsDir, "video.mp4");
+  const outputPath = path.join(exportsDir, options.outputName || "video.mp4");
   
   // Phase 3: Assemble final video with background music
   log.info({ sceneCount: scenes.length, hasMusic: !!musicConfig }, "Assembling final video");
@@ -1424,16 +1635,18 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     });
   }
 
-  // Clean up intermediate clips
-  for (const clipPath of silentClipPaths) {
-    try {
-      fs.unlinkSync(clipPath);
-    } catch {
-      /* non-fatal */
+  // Intermediate clips are KEPT (VPOS_KEEP_CLIPS, default on) so "swap this visual" only re-renders one scene.
+  if (config.features?.keepClips === false) {
+    for (const clipPath of silentClipPaths) {
+      try {
+        fs.unlinkSync(clipPath);
+      } catch {
+        /* non-fatal */
+      }
     }
   }
 
   return outputPath;
 }
 
-module.exports = { renderVideo };
+module.exports = { renderVideo, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };

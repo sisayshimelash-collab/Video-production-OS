@@ -16,6 +16,9 @@ const musicRoutes = require('./api/routes/music.routes');
 const voicePoolRoutes = require('./api/routes/voice-pool.routes');
 const musicPoolRoutes = require('./api/routes/music-pool.routes');
 const authRoutes = require('./api/routes/auth.routes');
+const customScenesRoutes = require('./api/routes/custom-scenes.routes');
+const scriptsRoutes = require('./api/routes/scripts.routes');
+const batchesRoutes = require('./api/routes/batches.routes');
 
 const app = express();
 
@@ -63,6 +66,9 @@ app.use('/api/content', contentRoutes);
 app.use('/api/music', musicRoutes);
 app.use('/api/voice-pool', voicePoolRoutes);
 app.use('/api/music-pool', musicPoolRoutes);
+app.use('/api/custom-scenes', customScenesRoutes);
+app.use('/api/scripts', scriptsRoutes);
+app.use('/api/batches', batchesRoutes);
 
 // 404 handler — must be after all routes
 app.use((req, res) => {

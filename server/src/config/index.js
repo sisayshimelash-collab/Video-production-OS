@@ -120,6 +120,12 @@ const config = {
     },
   },
 
+  // Wikimedia asks API clients to send a descriptive User-Agent. Contact details are optional and
+  // must be supplied by the operator via env — never hardcode personal addresses in source.
+  wikimedia: {
+    userAgent: optionalEnv("VPOS_WIKIMEDIA_USER_AGENT", "VideoProductionOS/1.0 (self-hosted video tool) axios"),
+  },
+
   // Optional — enables Gemini-powered visual prompts (1 call per job, not per scene)
   // Free tier: 1500 requests/day. Get a key at https://aistudio.google.com/apikey
   gemini: {
@@ -146,8 +152,35 @@ const config = {
   // JWT configuration
   jwt: {
     secret: optionalEnv("JWT_SECRET", "your-secret-key-change-in-production"),
-    expiresIn: optionalEnv("JWT_EXPIRES_IN", "15m"),
-    refreshExpiresIn: optionalEnv("JWT_REFRESH_EXPIRES_IN", "7d"),
+    expiresIn: optionalEnv("JWT_EXPIRES_IN", "7d"), // Changed from 15m to 7d for persistent login
+    refreshExpiresIn: optionalEnv("JWT_REFRESH_EXPIRES_IN", "30d"), // Extended to 30 days
+  },
+
+  // Feature flags
+  features: {
+    // Article Screenshot System (Phase 1) - 100% FREE!
+    // Searches articles, takes screenshots, adds motion
+    articleScreenshots: optionalEnv("ENABLE_ARTICLE_SCREENSHOTS", "true") === "true",
+    // Scene director v2: Gemini looks at each chosen visual and re-picks mismatches.
+    // Needs VPOS_GEMINI_API_KEY; costs ~1 small vision call per 6 scenes (+ a few for repairs).
+    visionCheck: optionalEnv("VPOS_VISION_CHECK", "true") === "true",
+    // Cited-quote cards: only for quotations WITH a named speaker in the script (capped share of scenes).
+    citedQuotes: optionalEnv("VPOS_CITED_QUOTES", "true") === "true",
+    // Script profile: the AI reads the script's form/tone and each scene's visual intent, then adapts
+    // pacing, caption style, keyword guidance and stat/concept cards. Falls back to heuristics offline.
+    adaptiveProfile: optionalEnv("VPOS_ADAPTIVE_PROFILE", "true") === "true",
+    // Keep per-scene clips after rendering so "swap this visual" re-renders one scene instead of the whole video.
+    keepClips: optionalEnv("VPOS_KEEP_CLIPS", "true") === "true",
+    // Eased, varied camera motion on still images (instead of static slides).
+    imageMotion: optionalEnv("VPOS_IMAGE_MOTION", "true") === "true",
+    visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),
+  },
+
+  // Batch queue: videos rendered in a row without anyone watching.
+  // Rendering is CPU-heavy, so the default is one at a time.
+  batch: {
+    concurrency: Math.max(1, parseInt(optionalEnv("VPOS_BATCH_CONCURRENCY", "1"), 10) || 1),
+    maxAttempts: Math.max(1, parseInt(optionalEnv("VPOS_BATCH_MAX_ATTEMPTS", "2"), 10) || 2),
   },
 };
 

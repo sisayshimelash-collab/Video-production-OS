@@ -10,6 +10,79 @@ const router = express.Router();
 // Protect all voice routes with authentication
 router.use(requireAuth);
 
+const rateLimit = require('express-rate-limit');
+const { listCatalog, isBuiltinVoice, PROVIDERS } = require('../../services/voice/voice-catalog');
+const { getVoicePreview } = require('../../services/voice/voice-preview.service');
+
+const previewLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: (req) => String(req.userId || req.ip),
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many previews, try again in a minute.' } },
+});
+
+/** User's custom voices (DB). Never throws — the catalog must work without a database. */
+async function loadCustomVoices(userId) {
+  try {
+    return await voiceModel.getAllVoices(userId);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * GET /api/voices/catalog
+ * Built-in Edge + Fish voices plus the user's custom voices, grouped by provider.
+ */
+router.get('/catalog', async (req, res, next) => {
+  try {
+    const catalog = listCatalog();
+    const custom = await loadCustomVoices(req.userId);
+    for (const c of custom) {
+      const group = catalog.find((g) => g.provider === c.provider);
+      if (!group || group.voices.some((v) => v.id === c.voiceId)) continue;
+      group.voices.push({
+        id: c.voiceId, name: c.name, gender: null, description: c.description || 'Custom voice',
+        tags: ['custom'], provider: c.provider, custom: true,
+      });
+    }
+    res.json({ providers: catalog });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/voices/preview?provider=&voice=
+ * Streams a cached short sample (mp3). Only catalog voices are allowed, so
+ * arbitrary IDs can't be used to spend provider quota.
+ */
+router.get('/preview', previewLimiter, async (req, res, next) => {
+  try {
+    const provider = String(req.query.provider || '');
+    const voice = String(req.query.voice || '');
+    if (!PROVIDERS.includes(provider)) throw new ValidationError(`provider must be one of: ${PROVIDERS.join(', ')}`);
+    if (!voice) throw new ValidationError('voice is required');
+
+    let allowed = isBuiltinVoice(provider, voice);
+    if (!allowed) {
+      const custom = await loadCustomVoices(req.userId);
+      allowed = custom.some((c) => c.provider === provider && c.voiceId === voice);
+    }
+    if (!allowed) throw new ValidationError('Unknown voice for this provider');
+
+    const file = await getVoicePreview(provider, voice);
+    res.set('Content-Type', 'audio/mpeg');
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.sendFile(file);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /**
  * GET /api/voices
  * List all custom voices

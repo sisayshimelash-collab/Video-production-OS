@@ -81,10 +81,15 @@ export function VideoLibrary() {
 
   useEffect(() => {
     loadNiches();
+    // Always load videos when component mounts
+    loadVideos();
   }, []);
 
   useEffect(() => {
-    loadVideos();
+    // Reload videos when selectedNiche changes, but skip initial load since we already load in the first useEffect
+    if (selectedNiche !== null) {
+      loadVideos();
+    }
   }, [selectedNiche]);
 
   async function loadNiches() {
@@ -100,6 +105,12 @@ export function VideoLibrary() {
     try {
       setLoading(true);
       const response = await api.get('/videos');
+      console.log('📚 Videos loaded from API:', response.data.videos);
+      console.log('📊 Total videos:', response.data.videos?.length || 0);
+      console.log('🎬 Videos by mode:', response.data.videos?.reduce((acc, v) => {
+        acc[v.videoMode || 'unknown'] = (acc[v.videoMode || 'unknown'] || 0) + 1;
+        return acc;
+      }, {}));
       setVideos(response.data.videos || []);
       setError(null);
     } catch (err) {
@@ -175,11 +186,26 @@ export function VideoLibrary() {
   // Filter videos by selected niche
   const filteredVideos = selectedNiche === null 
     ? videos 
-    : videos.filter(v => v.nicheId === selectedNiche);
+    : selectedNiche === 'all'
+      ? videos
+      : selectedNiche === 'custom'
+        ? videos.filter(v => v.nicheId === null || v.nicheId === undefined)
+        : videos.filter(v => v.nicheId === selectedNiche);
+
+  // Debug logging
+  if (selectedNiche !== null) {
+    console.log('🔍 Filtering videos:', {
+      selectedNiche,
+      totalVideos: videos.length,
+      filteredCount: filteredVideos.length,
+      videoNicheIds: videos.map(v => ({ title: v.title, nicheId: v.nicheId }))
+    });
+  }
 
   // Group videos by niche for the overview
   const videosByNiche = videos.reduce((acc, video) => {
-    const nicheId = video.nicheId || 'custom';
+    // Handle custom videos (null nicheId) explicitly
+    const nicheId = (video.nicheId === null || video.nicheId === undefined) ? 'custom' : video.nicheId;
     if (!acc[nicheId]) {
       acc[nicheId] = [];
     }
@@ -225,6 +251,18 @@ export function VideoLibrary() {
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Video Library</h2>
             <p className="text-sm text-slate-500 mt-1">{videos.length} video{videos.length !== 1 ? 's' : ''} organized by niche</p>
           </div>
+          <button
+            onClick={() => {
+              console.log('🔄 Manual refresh triggered');
+              loadVideos();
+            }}
+            className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 bg-white/80 backdrop-blur-sm hover:bg-white border border-slate-200/50 rounded-xl transition-all duration-200 hover:shadow-lg flex items-center gap-2"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            Refresh
+          </button>
         </div>
 
         {/* All Videos Card */}

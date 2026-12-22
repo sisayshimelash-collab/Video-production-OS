@@ -68,6 +68,12 @@ async function start() {
   app.listen(port, () => {
     logger.info({ port }, `Video Production OS server running on http://localhost:${port}`);
     logger.info('Ready to accept jobs. POST /api/jobs to start.');
+    // Resume any batch items that were interrupted by the last shutdown.
+    try {
+      require('./src/services/batch').getBatchService().runner.recover();
+    } catch (err) {
+      logger.warn({ err: err.message }, 'Batch queue recovery failed');
+    }
   });
 }
 
