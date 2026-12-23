@@ -77,4 +77,12 @@ describeIf('renderShotsClip', () => {
     await renderShotsClip(sc, out, log, 640, 360, 30, null);
     expect(Math.abs(dur(out) - 7.5)).toBeLessThan(0.15);
   }, 120000);
+
+  it('portrait output from a landscape video has ONE video stream at the output size', async () => {
+    const out = path.join(dir, 'portrait.mp4');
+    const sc = { index: 0, shots: [{ index: 0, duration: 2.5, assets: [{ type: 'video', localPath: imgs[3], duration: 6 }] }, { index: 1, duration: 2.5, assets: [{ type: 'video', localPath: imgs[3], duration: 6, reusedForShot: true }] }] };
+    await renderShotsClip(sc, out, log, 360, 640, 30, null);
+    const info = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height', '-of', 'json', out]).toString());
+    expect(info.streams).toEqual([{ width: 360, height: 640 }]);
+  }, 120000);
 });

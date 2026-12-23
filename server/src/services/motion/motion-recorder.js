@@ -13,7 +13,8 @@ const config = require('../../config');
 const { launchBrowser, startEncoder, SourceRecordError } = require('../sources/source-recorder');
 const { buildHtml } = require('./templates');
 
-const DEADLINE_MS = 120000;
+const DEADLINE_MS = 240000;
+const MAX_ANIM_SECONDS = 4.5; // the animation itself never needs longer; the last frame is held for the rest
 
 /**
  * @param {Object} o { template, data:{headline,subline,palette,imagePath}, duration, width, height, outPath, fps?, outFps?, browser?, log? }
@@ -24,7 +25,9 @@ async function recordMotionClip(o) {
   const height = Math.max(180, Math.round(o.height / 2) * 2);
   const fps = o.fps || (config.sources && config.sources.fps) || 24;
   const outFps = o.outFps || 30;
-  const frames = Math.max(2, Math.round(o.duration * fps));
+  const animSeconds = Math.min(o.duration, MAX_ANIM_SECONDS);
+  const frames = Math.max(2, Math.round(animSeconds * fps));
+  const holdSeconds = Math.max(0, o.duration - animSeconds);
   const data = { ...(o.data || {}) };
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpos-motion-'));
@@ -59,7 +62,8 @@ async function recordMotionClip(o) {
     await page.evaluate(() => window.__ready); // eslint-disable-line no-undef
 
     fs.mkdirSync(path.dirname(o.outPath), { recursive: true });
-    encoder = startEncoder(o.outPath, fps, outFps, log);
+    const animPath = holdSeconds > 0 ? `${o.outPath}.anim.mp4` : o.outPath;
+    encoder = startEncoder(animPath, fps, outFps, log);
     for (let i = 0; i < frames; i++) {
       await page.evaluate((p) => window.__vpFrame(p), i / (frames - 1)); // eslint-disable-line no-undef
       const buf = await page.screenshot({ type: 'jpeg', quality: 85, optimizeForSpeed: true });
@@ -68,12 +72,20 @@ async function recordMotionClip(o) {
     }
     encoder.proc.stdin.end();
     await encoder.done;
+    if (holdSeconds > 0) {
+      // hold the finished frame (fast: a static tail, no browser frames)
+      const { runFFmpeg } = require('../video/ffmpeg.helper');
+      try {
+        await runFFmpeg(['-y', '-i', animPath, '-vf', `tpad=stop_mode=clone:stop_duration=${holdSeconds.toFixed(3)}`, '-r', String(outFps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', o.outPath], log);
+      } finally { try { fs.unlinkSync(animPath); } catch { /* ignore */ } }
+    }
     if (!fs.existsSync(o.outPath) || fs.statSync(o.outPath).size === 0) throw new SourceRecordError('Encoded motion clip is empty', 'FFMPEG');
     log.info({ outPath: o.outPath, template: o.template, frames }, 'Motion clip recorded');
-    return { path: o.outPath, duration: frames / fps };
+    return { path: o.outPath, duration: o.duration };
   } catch (err) {
     try { if (encoder) encoder.proc.kill('SIGKILL'); } catch { /* ignore */ }
     try { fs.unlinkSync(o.outPath); } catch { /* ignore */ }
+    try { fs.unlinkSync(`${o.outPath}.anim.mp4`); } catch { /* ignore */ }
     throw err;
   } finally {
     clearTimeout(deadline);

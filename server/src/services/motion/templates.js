@@ -99,13 +99,13 @@ function stat3d({ headline, subline }, w, h, pal) {
   const m = raw.match(/^([^\d-]*)(-?[\d][\d,]*\.?\d*)(.*)$/);
   const parsed = m ? { pre: m[1], num: parseFloat(m[2].replace(/,/g, '')), dec: (m[2].split('.')[1] || '').length, comma: m[2].includes(','), post: m[3] } : null;
   const body = `<div class="floor"></div><div class="stage"><div class="num" id="num"></div>${subline ? `<p id="s">${esc(subline)}</p>` : ''}</div>`;
-  const size = Math.round(h * (raw.length > 8 ? 0.2 : 0.3));
+  const size = Math.round(Math.min(h * (raw.length > 8 ? 0.2 : 0.3), (w * 0.84) / (Math.max(3, raw.length) * 0.52))); // fit the width (phones are narrow)
   const css = `
 body{background:radial-gradient(circle at 50% 40%,#161a30,#05060a 70%)}
 .floor{position:absolute;left:-50%;right:-50%;bottom:-8%;height:60%;transform:perspective(${w}px) rotateX(72deg);transform-origin:50% 100%;
   background-image:linear-gradient(var(--a) 2px,transparent 2px),linear-gradient(90deg,var(--a) 2px,transparent 2px);background-size:${Math.round(w / 12)}px ${Math.round(w / 12)}px;opacity:.35;
   -webkit-mask-image:linear-gradient(transparent,#000 60%)}
-.stage{position:absolute;inset:0;perspective:${Math.round(w * 1.1)}px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.stage{position:absolute;inset:0;perspective:${Math.round(w * 1.1)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 7%;text-align:center}
 .num{position:relative;transform-style:preserve-3d;font-size:${size}px;font-weight:900;letter-spacing:-.03em;white-space:nowrap}
 .num span{position:absolute;left:0;top:0;white-space:nowrap}
 .num .front{position:relative;background:linear-gradient(180deg,#fff,var(--b));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}

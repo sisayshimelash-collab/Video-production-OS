@@ -562,6 +562,12 @@ async function renderVideoClip(
     );
   }
 
+  // With -filter_complex the graph output must be labelled AND mapped; mapping 0:v:0 as well would add the raw,
+  // unscaled input as a second video stream (which players/concat may pick instead of the scaled one).
+  const complexIdx = filterArgs.indexOf("-filter_complex");
+  const isComplexGraph = complexIdx !== -1;
+  if (isComplexGraph) filterArgs[complexIdx + 1] = `${filterArgs[complexIdx + 1]}[vout]`;
+
   const baseArgs = [
     "-y",
     ...(needsLoop ? ["-stream_loop", "-1"] : []),
@@ -572,7 +578,7 @@ async function renderVideoClip(
     String(targetDuration),
     "-an", // NO AUDIO STREAM
     "-map",
-    "0:v:0",
+    isComplexGraph ? "[vout]" : "0:v:0",
     "-c:v",
     "libx264",
     "-r",
