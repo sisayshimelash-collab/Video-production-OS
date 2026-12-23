@@ -111,4 +111,4 @@ function shotSecondsFor(baseSeconds, style, energy) {
   return s;
 }
 
-module.exports = { STYLES, STYLE_IDS, resolveStyle, sceneEnergy, shotSecondsFor, hash01, pickFrom };
+module.exports = { LIST_OPENER, STYLES, STYLE_IDS, resolveStyle, sceneEnergy, shotSecondsFor, hash01, pickFrom };

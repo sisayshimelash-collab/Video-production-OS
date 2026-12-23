@@ -73,7 +73,8 @@ function kineticTitle({ headline, subline }, w, h, pal) {
   const accent = words.reduce((best, x, i) => (/\d/.test(x) || x.length > (words[best] || '').length ? i : best), 0);
   const spans = words.map((x, i) => `<span class="w${i === accent ? ' ac' : ''}">${esc(x)}</span>`).join(' ');
   const body = `<div class="grad"></div><div class="stage"><h1 id="t">${spans}</h1>${subline ? `<p id="s">${esc(subline)}</p>` : ''}</div>`;
-  const size = Math.round(h * (words.length > 4 ? 0.105 : 0.14));
+  const longest = Math.max(4, ...words.map((x) => x.length));
+  const size = Math.round(Math.min(h * (words.length > 4 ? 0.105 : 0.14), (w * 0.84) / (longest * 0.72))); // longest word must fit the width
   const css = `
 .grad{position:absolute;inset:0;background:radial-gradient(circle at 20% 15%,var(--a),transparent 55%),radial-gradient(circle at 85% 90%,var(--b),transparent 50%),#080a14;opacity:.9}
 .stage{position:absolute;inset:0;perspective:${Math.round(w)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 8%;text-align:center}

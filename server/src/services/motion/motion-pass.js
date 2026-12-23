@@ -11,7 +11,8 @@
  */
 
 const path = require('path');
-const { hash01 } = require('../editing/edit-style');
+const { hash01, LIST_OPENER } = require('../editing/edit-style');
+const { extractStatToken } = require('../profile/profile-strategy');
 
 const LOCKED_SOURCES = new Set(['ai_generated', 'user_swap', 'custom_upload', 'wikipedia_source', 'web_source', 'motion_3d']);
 const MIN_UNIT = 1.4;
@@ -23,6 +24,15 @@ function imageEligible(asset, shot) {
   if (shot && shot.match && shot.match.action === 'locked') return false;
   return true;
 }
+
+const UNIT = /\b\d[\d,]*(?:\.\d+)?\s?(?:km|kilometers?|kilometres?|meters?|metres?|miles?|feet|kg|kilograms?|tons?|tonnes?|pounds?|years?|days?|hours?|minutes?|degrees?|people|percent|mph|km\/h)\b/i;
+/** The key number of a line, ready for a big headline ("40%", "$2 million", "110 meters"), or null. */
+function statOf(text) {
+  const t = String(text || '');
+  const tok = extractStatToken(t) || (t.match(UNIT) || [null])[0];
+  return tok ? tok.replace(/\s+/g, ' ').trim() : null;
+}
+const clip = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length <= n ? x : `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}\u2026`; };
 
 const firstWords = (text, n) => String(text || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, n).join(' ').replace(/[,;:.]+$/, '');
 
@@ -43,23 +53,42 @@ function planMotion(scenes, style, max = 10) {
       return;
     }
     let prevPicked = false;
+    const openerTitle = LIST_OPENER.test(String(scene.text || '')) ? firstWords(String(scene.text).split(/(?<=[.!?])\s/)[0], 6) : null;
     shots.forEach((shot, k) => {
       const asset = shot.assets && shot.assets[0];
       let picked = false;
-      if (shot.duration >= MIN_UNIT && !prevPicked && imageEligible(asset, shot)) {
-        if (m.kineticHook && si === 0 && k === 0) {
-          jobs.push({ si, shot: k, template: 'kinetic_title', duration: shot.duration, data: { headline: firstWords(shot.text || scene.text, 5) }, key: `s${idx}_${k}` });
+      const free = shot.duration >= MIN_UNIT && asset && !LOCKED_SOURCES.has(asset.source) && !(shot.match && shot.match.action === 'locked');
+      if (free) {
+        const stat = m.stat3d ? statOf(shot.text) : null;
+        if (stat) {
+          // KEY LINE with a number: the number itself becomes the picture
+          jobs.push({ si, shot: k, template: 'stat3d', prio: 0, duration: shot.duration, data: { headline: stat, subline: clip(shot.text, 70) }, key: `s${idx}_${k}` });
           picked = true;
-        } else if (hash01('p3d', idx, k) < m.photo3dShare) {
-          jobs.push({ si, shot: k, template: 'photo3d', duration: shot.duration, data: { imagePath: asset.localPath }, key: `s${idx}_${k}` });
+        } else if (m.stat3d && openerTitle && k === 0) {
+          // list opener ("Number two: the crew") gets a flipping title
+          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 0, duration: shot.duration, data: { headline: openerTitle.replace(/[:\u2014-]+\s*/g, ' ').replace(/[.!?]+$/, '') }, key: `s${idx}_${k}` });
+          picked = true;
+        } else if (prevPicked) {
+          // never two decorative moves in a row
+        } else if (m.kineticHook && si === 0 && k === 0 && imageEligible(asset, shot)) {
+          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 1, duration: shot.duration, data: { headline: firstWords(shot.text || scene.text, 5) }, key: `s${idx}_${k}` });
+          picked = true;
+        } else if (imageEligible(asset, shot) && hash01('p3d', idx, k) < m.photo3dShare) {
+          jobs.push({ si, shot: k, template: 'photo3d', prio: 2, duration: shot.duration, data: { imagePath: asset.localPath }, key: `s${idx}_${k}` });
           picked = true;
         }
       }
       prevPicked = picked;
     });
+    // a key-line card next to a decorative move: the decorative one goes
+    const mine = jobs.filter((j) => j.si === si);
+    const cardShots = new Set(mine.filter((j) => j.prio === 0).map((j) => j.shot));
+    for (const j of mine) if (j.prio !== 0 && (cardShots.has(j.shot - 1) || cardShots.has(j.shot + 1))) jobs.splice(jobs.indexOf(j), 1);
   });
-  // keep the earliest ones (the hook matters most), drop the rest over the cap
-  return jobs.slice(0, Math.max(0, max));
+  // over the cap: key lines first (numbers, list titles), then the hook, then decorative photo moves; keep video order
+  const rank = (j) => (j.prio == null ? 0 : j.prio);
+  const keep = new Set([...jobs].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(0, max)));
+  return jobs.filter((j) => keep.has(j));
 }
 
 /**
@@ -94,4 +123,4 @@ async function applyMotionPass(scenes, ctx) {
   return { scenes: out, summary };
 }
 
-module.exports = { planMotion, applyMotionPass, imageEligible };
+module.exports = { statOf, planMotion, applyMotionPass, imageEligible };

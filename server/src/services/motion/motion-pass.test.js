@@ -51,3 +51,32 @@ describe('applyMotionPass', () => {
     expect(out[0].assets[0].source).toBe('motion_3d'); // shot 0 keeps scene.assets[0] in sync
   });
 });
+
+describe('key lines', () => {
+  const mk = (texts, sceneText) => [{
+    index: 0, text: sceneText || texts.join(' '), actualDuration: 3 * texts.length,
+    assets: [img(0)],
+    shots: texts.map((t, k) => ({ index: k, duration: 3, text: t, assets: [{ type: 'video', localPath: `/x/${k}.mp4`, source: 'stock' }] })),
+  }];
+  it('a shot with a number becomes a 3D stat (even over stock video)', () => {
+    const jobs = planMotion(mk(['It began quietly.', 'The rocket stood 110 meters tall', 'and then it flew.']), STYLES.documentary, 9);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ template: 'stat3d', shot: 1, data: { headline: '110 meters' } });
+  });
+  it('a list opener gets a flipping title built from its first sentence', () => {
+    const jobs = planMotion(mk(['Number two: the crew.', 'They trained for years.'], 'Number two: the crew. They trained for years.'), STYLES.documentary, 9);
+    expect(jobs[0]).toMatchObject({ template: 'kinetic_title', shot: 0 });
+    expect(jobs[0].data.headline).toBe('Number two the crew');
+  });
+  it('key lines win over decorative photo moves when the cap is tight', () => {
+    const s = scenes();
+    s[3].shots[1].text = 'It cost $40 billion in total';
+    const jobs = planMotion(s, STYLES.kinetic, 2);
+    expect(jobs.some((j) => j.template === 'stat3d')).toBe(true);
+  });
+  it('calm style makes no cards; source clips and locked picks are left alone', () => {
+    expect(planMotion(mk(['The rocket stood 110 meters tall', 'x']), STYLES.calm, 9)).toHaveLength(0);
+    const s = mk(['The rocket stood 110 meters tall', 'x']); s[0].shots[0].assets[0].source = 'wikipedia_source';
+    expect(planMotion(s, STYLES.documentary, 9)).toHaveLength(0);
+  });
+});
