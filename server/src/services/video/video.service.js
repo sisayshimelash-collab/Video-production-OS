@@ -11,6 +11,7 @@ const { burnCaptions } = require("../captions/caption.service");
 const { renderTextCardClip } = require("./textcard.renderer");
 const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
 const { fxFilter } = require("../editing/shot-effects");
+const { lumaFix, measureLuma, gradable, addEndHold } = require("./grade");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -1154,7 +1155,9 @@ async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidt
   // in-shot effects (punch-in / shake / flash) are applied per input, inside the same encode
   const labels = [];
   for (let k = 0; k < n; k++) {
-    const chain = edit && edit.fx ? fxFilter(edit.fx[k], outputWidth, outputHeight) : "";
+    const fxChain = edit && edit.fx ? fxFilter(edit.fx[k], outputWidth, outputHeight) : "";
+    const bright = edit && edit.bright && edit.bright[k] ? `eq=brightness=${edit.bright[k]}` : "";
+    const chain = [bright, fxChain].filter(Boolean).join(",");
     if (chain) { filters.push(`[${k}:v]${chain}[f${k}]`); labels.push(`[f${k}]`); } else labels.push(`[${k}:v]`);
   }
   let label = labels[0];
@@ -1183,6 +1186,26 @@ async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidt
   ], log);
 }
 
+/** Lays a transparent 3D card clip over a rendered shot segment (in place). Non-fatal: the plain shot stays if it fails. */
+async function overlayCard(segPath, cardPath, w, h, fps, log, opts = {}) {
+  const dim = Number.isFinite(opts.dim) ? opts.dim : 0.2;
+  const blur = Number.isFinite(opts.blur) && opts.blur > 0 ? opts.blur : 0;
+  const tmp = `${segPath}.ov.mp4`;
+  try {
+    // the card may be longer than the picture (it carries a safety margin): the result must keep the PICTURE's length
+    const baseDur = await getVideoDuration(segPath, log);
+    await runFFmpeg([
+      "-y", "-i", segPath, "-c:v", "libvpx-vp9", "-i", cardPath,
+      "-filter_complex", `[1:v]scale=${w}:${h},format=argb[c];[0:v]eq=brightness=-${dim}:saturation=0.85${blur ? `,gblur=sigma=${blur}` : ""}[d];[d][c]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
+      "-map", "[v]", "-an", "-t", String(baseDur), "-r", String(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", tmp,
+    ], log);
+    fs.renameSync(tmp, segPath);
+  } catch (err) {
+    log.warn({ err: err.message }, "3D card overlay failed - keeping the plain shot");
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  }
+}
+
 /** Hard-cut join (no re-encode) used when crossfades are off or a shot is too short to fade. */
 async function concatShotClips(segPaths, outPath, log) {
   const listPath = `${outPath}.shots.txt`;
@@ -1203,7 +1226,8 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
   // edit-style plan: per-boundary transitions + in-shot effects (absent => legacy uniform crossfade)
   const planned = shots.slice(0, -1).every((s) => s.transitionOut);
   if (!planned && shots.some((s) => s.duration < fade * 2 + 0.4)) fade = 0;
-  const transitions = planned ? shots.slice(0, -1).map((s) => s.transitionOut) : null;
+  // never below ~2 frames: a ~1-frame xfade silently cuts the rest of the scene off
+  const transitions = planned ? shots.slice(0, -1).map((s) => ({ ...s.transitionOut, dur: Math.max(0.07, Number(s.transitionOut.dur) || 0.07) })) : null;
   const edit = {
     transitions,
     fx: shots.map((s) => s.fx || null),
@@ -1226,6 +1250,7 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
 
   async function attempt(useFade) {
     const segPaths = [];
+    edit.bright = [];
     try {
       for (let k = 0; k < shots.length; k++) {
         const asset = shots[k].assets[0];
@@ -1237,9 +1262,18 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
         const dur = shots[k].duration + tail;
         await renderAssetSegment(asset, dur, segPath, scene.index * 3 + k, k, log, outputWidth, outputHeight, outputFps, modeConfig);
         segPaths.push(segPath);
+        // cohesion: nudge each stock shot toward a common exposure (small, capped; applied in the join)
+        edit.bright[k] = config.features?.grade !== false && gradable(asset) ? lumaFix(await measureLuma(segPath, Math.min(0.3, dur / 2))) : 0;
+        const ov = shots[k].overlay;
+        if (ov && ov.path && fs.existsSync(ov.path)) await overlayCard(segPath, ov.path, outputWidth, outputHeight, outputFps, log);
       }
-      if (useFade > 0) await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index, planned ? edit : null);
-      else await concatShotClips(segPaths, clipPath, log);
+      if (useFade > 0) {
+        await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index, edit);
+        // safety net: a join that came out short would desync voice and picture - fall back to hard cuts
+        const want = durations.reduce((a, b) => a + b, 0);
+        const got = await getVideoDuration(clipPath).catch(() => want);
+        if (got < want - 0.25) throw new RenderError(`Scene ${scene.index}: joined clip is ${got.toFixed(2)}s, expected ${want.toFixed(2)}s`);
+      } else await concatShotClips(segPaths, clipPath, log);
     } finally {
       for (const p of segPaths) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
     }
@@ -1266,7 +1300,16 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
  * @param {string} clipPath - Output path for silent video clip
  * @param {Object} log
  */
+/** Renders one scene's silent clip; an explainer card (scene.sceneOverlay) is laid over the finished background. */
 async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
+  await renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+  const ov = scene.sceneOverlay;
+  if (ov && ov.path && fs.existsSync(ov.path)) {
+    await overlayCard(clipPath, ov.path, outputWidth, outputHeight, outputFps, log, { dim: ov.dim, blur: ov.blur });
+  }
+}
+
+async function renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
   if (!scene.assets || scene.assets.length === 0) {
     throw new RenderError(`Scene ${scene.index} has no assets`);
   }
@@ -1758,6 +1801,9 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     }
   }
 
+  // Ending hold: the last picture stays a beat after the final word (VPOS_END_HOLD seconds, 0 = off)
+  await addEndHold(outputPath, Number(config.features?.endHold) || 0, log, { preset: RENDERING_PRESET, crf: RENDERING_CRF });
+
   if (onProgress) {
     onProgress({
       stage: "rendering",
@@ -1780,4 +1826,4 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
   return outputPath;
 }
 
-module.exports = { renderVideo, renderShotsClip, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };
+module.exports = { renderVideo, renderShotsClip, renderSceneClip, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };

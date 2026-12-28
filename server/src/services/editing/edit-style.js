@@ -20,9 +20,10 @@ const STYLES = {
     shotScale: 0.9,                                 // x the pace's seconds-per-shot
     hook: { seconds: 4, shot: 1.3 },                // opening burst
     burst: { shot: 1.0 },                           // lists / climaxes
-    transitions: { cutShare: 0.55, punchyShare: 0.18, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'wipeleft', 'circleopen', 'radial'], softDur: 0.22, punchyDur: 0.28, cutDur: 0.04 },
+    transitions: { cutShare: 0.55, punchyShare: 0.18, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'wipeleft', 'circleopen', 'radial'], softDur: 0.22, punchyDur: 0.28, cutDur: 0.07 },
     fx: { punchInShare: 0.35, shakeShare: 0.1, flashShare: 0.08, grain: false, vignette: true },
     motion3d: { photo3dShare: 0.18, stat3d: true, kineticHook: false },
+    explain: { max: 3, minSeconds: 3, dim: 0.4, blur: 4 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 1, sceneWhooshShare: 0.35 },
   },
   kinetic: {
@@ -31,9 +32,10 @@ const STYLES = {
     shotScale: 0.7,
     hook: { seconds: 3, shot: 0.9 },
     burst: { shot: 0.8 },
-    transitions: { cutShare: 0.35, punchyShare: 0.4, soft: ['fade', 'smoothleft'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'slideright', 'wipeleft', 'circleopen', 'radial', 'pixelize', 'hblur'], softDur: 0.18, punchyDur: 0.24, cutDur: 0.04 },
+    transitions: { cutShare: 0.35, punchyShare: 0.4, soft: ['fade', 'smoothleft'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'slideright', 'wipeleft', 'circleopen', 'radial', 'pixelize', 'hblur'], softDur: 0.18, punchyDur: 0.24, cutDur: 0.07 },
     fx: { punchInShare: 0.55, shakeShare: 0.18, flashShare: 0.15, grain: false, vignette: true },
     motion3d: { photo3dShare: 0.3, stat3d: true, kineticHook: true },
+    explain: { max: 2, minSeconds: 2.6, dim: 0.4, blur: 4 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 1, sceneWhooshShare: 0.7 },
   },
   cinematic: {
@@ -42,10 +44,23 @@ const STYLES = {
     shotScale: 1.25,
     hook: { seconds: 0, shot: 0 },
     burst: { shot: 1.6 },
-    transitions: { cutShare: 0.25, punchyShare: 0.03, soft: ['fade', 'fadeblack', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite'], softDur: 0.45, punchyDur: 0.35, cutDur: 0.04 },
+    transitions: { cutShare: 0.25, punchyShare: 0.03, soft: ['fade', 'fadeblack', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite'], softDur: 0.45, punchyDur: 0.35, cutDur: 0.07 },
     fx: { punchInShare: 0.1, shakeShare: 0, flashShare: 0, grain: true, vignette: true },
     motion3d: { photo3dShare: 0.08, stat3d: true, kineticHook: false },
+    explain: { max: 1, minSeconds: 3.5, dim: 0.4, blur: 5 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 0.6, sceneWhooshShare: 0.15 },
+  },
+  explainer: {
+    captions: 'impact',
+    id: 'explainer', label: 'Explainer (animated cards)',
+    shotScale: 1.3,                                 // the cards carry the picture: calmer, longer stock shots behind them
+    hook: { seconds: 0, shot: 0 },
+    burst: { shot: 1.3 },
+    transitions: { cutShare: 0.3, punchyShare: 0, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['fade'], softDur: 0.3, punchyDur: 0.3, cutDur: 0.07 },
+    fx: { punchInShare: 0.15, shakeShare: 0, flashShare: 0, grain: false, vignette: true },
+    motion3d: { photo3dShare: 0, stat3d: true, kineticHook: false },
+    explain: { max: 8, minSeconds: 2.4, dim: 0.45, blur: 6 },
+    sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 0.8, sceneWhooshShare: 0.2 },
   },
   calm: {
     captions: 'classic',
@@ -53,9 +68,10 @@ const STYLES = {
     shotScale: 1.35,
     hook: { seconds: 0, shot: 0 },
     burst: { shot: 2.0 },
-    transitions: { cutShare: 0.1, punchyShare: 0, soft: ['fade', 'smoothleft'], punchy: ['fade'], softDur: 0.4, punchyDur: 0.4, cutDur: 0.04 },
+    transitions: { cutShare: 0.1, punchyShare: 0, soft: ['fade', 'smoothleft'], punchy: ['fade'], softDur: 0.4, punchyDur: 0.4, cutDur: 0.07 },
     fx: { punchInShare: 0, shakeShare: 0, flashShare: 0, grain: false, vignette: false },
     motion3d: { photo3dShare: 0.04, stat3d: false, kineticHook: false },
+    explain: { max: 3, minSeconds: 3.5, dim: 0.4, blur: 5 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: false, whoosh: false, hit: false, tick: false, level: 0, sceneWhooshShare: 0 },
   },
 };
@@ -69,6 +85,8 @@ function resolveStyle(explicit, brief = null, profile = null) {
   const form = String((profile && profile.form) || (brief && brief.contentForm) || '').toLowerCase();
   const preset = String((brief && brief.presetId) || '').toLowerCase();
   if (pace === 'slow' || pace === 'calm') return STYLES.calm;
+  // how-tos and explainers are best acted out by animated cards
+  if (form === 'how_to' || form === 'explainer') return STYLES.explainer;
   if (form === 'motivational' || form === 'opinion' || preset === 'motivation' || pace === 'fast') return STYLES.kinetic;
   if (preset === 'travel' || preset === 'nature') return STYLES.cinematic;
   return STYLES.documentary;
@@ -81,6 +99,15 @@ function hash01(...parts) {
   for (const ch of parts.join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
   return ((h >>> 0) % 10000) / 10000;
 }
+/** Per-script salt: same script => same edit on every re-render, different script => different rhythm. */
+function scriptSeed(scenes) {
+  const text = (scenes || []).map((sc) => String((sc && sc.text) || '')).join('|');
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+/** hash01 with an optional seed; no seed gives the unseeded value (old behaviour). */
+const hashS = (seed, ...parts) => (seed ? hash01(seed, ...parts) : hash01(...parts));
 const pickFrom = (list, r) => list[Math.floor(r * list.length) % list.length];
 
 // ─── energy ───────────────────────────────────────────────────────────────────────
@@ -111,4 +138,4 @@ function shotSecondsFor(baseSeconds, style, energy) {
   return s;
 }
 
-module.exports = { LIST_OPENER, STYLES, STYLE_IDS, resolveStyle, sceneEnergy, shotSecondsFor, hash01, pickFrom };
+module.exports = { LIST_OPENER, STYLES, STYLE_IDS, resolveStyle, sceneEnergy, shotSecondsFor, hash01, hashS, scriptSeed, pickFrom };

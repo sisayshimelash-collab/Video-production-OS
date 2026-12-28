@@ -22,6 +22,11 @@ describe('planSfxEvents', () => {
     expect(new Set(ev.map((e) => e.kind)).size).toBeGreaterThanOrEqual(3);
     expect(planSfxEvents(sc)).toEqual(ev); // deterministic
   });
+  it('ends with a soft closing sting right at the last word', () => {
+    const sc = mkScenes(); planShotEffects(sc, STYLES.kinetic);
+    const ev = planSfxEvents(sc);
+    expect(ev.some((e) => e.kind === 'thud' && Math.abs(e.t - 40) < 0.01)).toBe(true);
+  });
   it('calm style is silent; kinetic is busier than documentary', () => {
     const c = mkScenes(); planShotEffects(c, STYLES.calm);
     expect(planSfxEvents(c)).toHaveLength(0);

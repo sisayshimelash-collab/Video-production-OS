@@ -42,4 +42,32 @@ describeIf('recordMotionClip (real browser)', () => {
     const r = run({ template: 'photo3d', data: { imagePath: path.join(dir, 'nope.jpg') }, duration: 1, width: 640, height: 360, outPath: path.join(dir, 'x.mp4') });
     expect(r.ok).toBe(false);
   }, 60000);
+
+  it('overlay mode records a TRANSPARENT card (alpha), small on disk', () => {
+    const out = path.join(dir, 'ov.webm');
+    const r = run({ template: 'stat3d', overlay: true, data: { headline: '40%', subline: 'grew' }, duration: 1, width: 360, height: 640, fps: 12, outPath: out });
+    expect(r.ok).toBe(true);
+    // decode with libvpx (the native vp9 decoder drops alpha) and read a corner pixel: fully transparent
+    const px = execFileSync('ffmpeg', ['-loglevel', 'error', '-c:v', 'libvpx-vp9', '-i', out, '-frames:v', '1', '-vf', 'format=rgba,crop=1:1:2:2', '-f', 'rawvideo', '-']);
+    expect(px[3]).toBeLessThan(40); // background is (near) fully transparent
+    expect(fs.statSync(out).size).toBeLessThan(2 * 1024 * 1024);
+  }, 120000);
+
+  it.each(['search_type', 'people_grid', 'checklist', 'compare_strike', 'steps', 'closer'])('explainer card %s records transparent, portrait, with content in it', (tpl) => {
+    const data = {
+      search_type: { query: 'Online business' }, people_grid: { many: 'Many start', few: 'A few win', keep: 3 },
+      checklist: { title: 'Why they win', items: ['Hard work'], question: 'not the only reason' },
+      compare_strike: { old: 'Work harder', new: 'Build systems' }, steps: { title: 'Start today', rows: ['Business grows faster', 'Life gets easier'] },
+      closer: { headline: 'Start today', subline: 'Your business grows faster' },
+    }[tpl];
+    const out = path.join(dir, `${tpl}.webm`);
+    const r = run({ template: tpl, overlay: true, data, duration: 3, width: 360, height: 640, fps: 10, outPath: out });
+    expect(r.ok).toBe(true);
+    const frame = (t, vf) => execFileSync('ffmpeg', ['-loglevel', 'error', '-ss', String(t), '-c:v', 'libvpx-vp9', '-i', out, '-frames:v', '1', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { maxBuffer: 50e6 });
+    const buf = frame(2.8, 'format=rgba');
+    let opaque = 0; for (let k = 3; k < buf.length; k += 4) if (buf[k] > 40) opaque += 1;
+    expect(opaque).toBeGreaterThan(500);                       // the card drew something
+    expect(opaque).toBeLessThan((360 * 640) * 0.7);            // and the rest is see-through, so footage shows
+    expect(buf[3]).toBeLessThan(40);                           // top-left corner is empty
+  }, 120000);
 });

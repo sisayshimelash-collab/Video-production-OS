@@ -10,32 +10,33 @@
  *   clampTransition(tr, dPrev, dThis)  makes a transition fit the shots on both sides
  */
 
-const { hash01, pickFrom } = require('./edit-style');
+const { hashS, scriptSeed, pickFrom } = require('./edit-style');
 
 const EMPH = /\d|\b[A-Z]{3,}\b|!/;
+const MIN_TRANSITION = 0.07; // xfade silently truncates the whole join when a transition is ~1 frame (0.04s)
 const MIN_HOLD = 0.2; // seconds of a shot that must stay un-overlapped
 
-function chooseTransition(style, sceneIdx, shotIdx, energy, isScene0Hook) {
+function chooseTransition(style, sceneIdx, shotIdx, energy, isScene0Hook, seed = '') {
   const t = style.transitions;
-  const r = hash01('tr', sceneIdx, shotIdx);
+  const r = hashS(seed, 'tr', sceneIdx, shotIdx);
   // bursts and the hook are mostly hard cuts: the rhythm is the effect
   const cutShare = (energy === 'burst' || isScene0Hook) ? Math.min(0.85, t.cutShare + 0.3) : t.cutShare;
   if (r < cutShare) return { name: 'fade', dur: t.cutDur, kind: 'cut' };
-  const r2 = hash01('tk', sceneIdx, shotIdx);
+  const r2 = hashS(seed, 'tk', sceneIdx, shotIdx);
   if (r2 < t.punchyShare / Math.max(0.0001, 1 - cutShare) && t.punchy.length) {
-    return { name: pickFrom(t.punchy, hash01('tp', sceneIdx, shotIdx)), dur: t.punchyDur, kind: 'punchy' };
+    return { name: pickFrom(t.punchy, hashS(seed, 'tp', sceneIdx, shotIdx)), dur: t.punchyDur, kind: 'punchy' };
   }
-  return { name: pickFrom(t.soft, hash01('ts', sceneIdx, shotIdx)), dur: t.softDur, kind: 'soft' };
+  return { name: pickFrom(t.soft, hashS(seed, 'ts', sceneIdx, shotIdx)), dur: t.softDur, kind: 'soft' };
 }
 
-function chooseFx(style, shot, sceneIdx, shotIdx, energy) {
+function chooseFx(style, shot, sceneIdx, shotIdx, energy, seed = '') {
   const f = style.fx;
   const fx = {};
   const emph = EMPH.test(shot.text || '');
   const boost = energy === 'burst' ? 1.4 : energy === 'calm' ? 0.4 : 1;
-  if (hash01('pi', sceneIdx, shotIdx) < Math.min(1, f.punchInShare * boost * (emph ? 1.8 : 1))) fx.punch = emph ? 0.1 : 0.06;
-  if (shotIdx > 0 && hash01('sh', sceneIdx, shotIdx) < f.shakeShare * boost * (emph ? 2 : 1)) fx.shake = 1;
-  if (shotIdx > 0 && hash01('fl', sceneIdx, shotIdx) < f.flashShare * boost) fx.flash = 0.35;
+  if (hashS(seed, 'pi', sceneIdx, shotIdx) < Math.min(1, f.punchInShare * boost * (emph ? 1.8 : 1))) fx.punch = emph ? 0.1 : 0.06;
+  if (shotIdx > 0 && hashS(seed, 'sh', sceneIdx, shotIdx) < f.shakeShare * boost * (emph ? 2 : 1)) fx.shake = 1;
+  if (shotIdx > 0 && hashS(seed, 'fl', sceneIdx, shotIdx) < f.flashShare * boost) fx.flash = 0.35;
   return fx;
 }
 
@@ -43,15 +44,17 @@ function chooseFx(style, shot, sceneIdx, shotIdx, energy) {
 function clampTransition(tr, dPrev, dNext) {
   const room = Math.max(0, (Math.min(dPrev, dNext) - MIN_HOLD) / 2);
   const dur = Math.min(tr.dur, room);
-  if (dur < 0.04) return { ...tr, name: 'fade', dur: 0.04, kind: 'cut' };
-  if (!tr.kind) tr = { ...tr, kind: tr.dur <= 0.05 ? 'cut' : 'soft' };
+  if (dur < MIN_TRANSITION) return { ...tr, name: 'fade', dur: MIN_TRANSITION, kind: 'cut' };
+  if (!tr.kind) tr = { ...tr, kind: tr.dur <= 0.08 ? 'cut' : 'soft' };
   return { ...tr, dur: Math.round(dur * 1000) / 1000 };
 }
 
 function planShotEffects(scenes, style) {
   const summary = { cuts: 0, soft: 0, punchy: 0, punch: 0, shake: 0, flash: 0 };
   if (!style) return summary;
+  const seed = scriptSeed(scenes);
   scenes.forEach((scene, si) => {
+    scene.fxSeed = seed; // motion + sound design read this so every part of the edit varies per script
     scene.sfxStyle = style.sfx || null; // sound design reads this at render time
     if (style.captions && !scene.captionStyleLocked) scene.captionStyle = style.captions;
     const shots = scene.shots;
@@ -59,9 +62,9 @@ function planShotEffects(scenes, style) {
     const energy = scene.energy || 'normal';
     shots.forEach((shot, k) => {
       const hook = si === 0 && k < 4;
-      shot.fx = chooseFx(style, shot, scene.index ?? si, k, energy);
+      shot.fx = chooseFx(style, shot, scene.index ?? si, k, energy, seed);
       if (k < shots.length - 1) {
-        const tr = clampTransition(chooseTransition(style, scene.index ?? si, k, energy, hook), shot.duration, shots[k + 1].duration);
+        const tr = clampTransition(chooseTransition(style, scene.index ?? si, k, energy, hook, seed), shot.duration, shots[k + 1].duration);
         shot.transitionOut = tr;
         summary[tr.kind === 'cut' ? 'cuts' : tr.kind] += 1;
       } else {
@@ -95,4 +98,4 @@ function fxFilter(fx, w, h) {
   return parts.join(',');
 }
 
-module.exports = { planShotEffects, fxFilter, clampTransition, chooseTransition, chooseFx };
+module.exports = { MIN_TRANSITION, planShotEffects, fxFilter, clampTransition, chooseTransition, chooseFx };

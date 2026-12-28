@@ -10,6 +10,10 @@ describe('resolveStyle', () => {
     expect(resolveStyle(null, {}, { form: 'motivational' }).id).toBe('kinetic');
     expect(resolveStyle(null, { pace: 'fast' }).id).toBe('kinetic');
     expect(resolveStyle(null, { presetId: 'travel' }).id).toBe('cinematic');
+    // how-tos and explainers get animated cards, even under a motivation preset
+    expect(resolveStyle(null, { presetId: 'motivation' }, { form: 'how_to' }).id).toBe('explainer');
+    expect(resolveStyle(null, {}, { form: 'explainer' }).id).toBe('explainer');
+    expect(resolveStyle('kinetic', {}, { form: 'how_to' }).id).toBe('kinetic'); // explicit choice still wins
   });
   it('every style is complete', () => {
     for (const s of Object.values(STYLES)) {

@@ -194,6 +194,10 @@ const config = {
     // Sound design: synthesized whooshes / hits / ticks on cuts and 3D moves (level per edit style).
     sfx: optionalEnv("VPOS_SFX", "true") === "true",
     sfxVolume: parseFloat(optionalEnv("VPOS_SFX_VOLUME", "0.55")),
+    // Stock clips are nudged toward a common brightness (capped +-0.07) so cuts stay cohesive and captions readable.
+    grade: optionalEnv("VPOS_GRADE", "true") === "true",
+    // Seconds the last picture is held after the final spoken word.
+    endHold: parseFloat(optionalEnv("VPOS_END_HOLD", "0.6")),
     // Crossfade length between shots, seconds (0 = hard cuts).
     shotFade: parseFloat(optionalEnv("VPOS_SHOT_FADE", "0.2")),
     visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),

@@ -5,7 +5,8 @@ const OPTIONS = [
   { id: 'documentary', label: 'Punchy', hint: 'Fast YouTube documentary: quick cuts, punch-ins, a hook burst' },
   { id: 'kinetic', label: 'Kinetic', hint: 'Shorts energy: very fast cuts, flashes, lots of motion' },
   { id: 'cinematic', label: 'Cinematic', hint: 'Slower, soft transitions, film grain' },
-  { id: 'calm', label: 'Calm', hint: 'Relaxed explainer: long shots, gentle fades' },
+  { id: 'explainer', label: 'Explainer', hint: 'Animated cards act out your points (search bars, people grids, checklists, steps) over a dimmed background' },
+  { id: 'calm', label: 'Calm', hint: 'Relaxed: long shots, gentle fades' },
 ]
 
 /** EditStyleSelector - how the video is cut, moved and dressed (transitions, effects, rhythm). */
@@ -17,7 +18,7 @@ export function EditStyleSelector({ value, onChange, disabled }) {
         <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900"><Clapperboard size={14} /> Editing style</span>
         <span className="text-[11px] text-zinc-500">{OPTIONS.find((o) => o.id === current)?.hint}</span>
       </div>
-      <div role="radiogroup" aria-label="Editing style" className="mt-2 grid grid-cols-5 gap-1.5">
+      <div role="radiogroup" aria-label="Editing style" className="mt-2 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
         {OPTIONS.map((o) => (
           <button
             key={o.label}

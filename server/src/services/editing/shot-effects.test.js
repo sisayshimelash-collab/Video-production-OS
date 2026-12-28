@@ -7,6 +7,18 @@ const mkScenes = () => Array.from({ length: 6 }, (_, si) => ({
   shots: Array.from({ length: 6 }, (_, k) => ({ index: k, duration: 1.6, text: k % 3 === 0 ? 'In 1969 it grew 40%' : 'and then it ended' })),
 }));
 
+describe('per-script variety', () => {
+  const withText = (t) => mkScenes().map((sc, i) => ({ ...sc, text: `${t} scene ${i}` }));
+  const sig = (sc) => JSON.stringify(sc.map((x) => x.shots.map((s) => [s.fx, s.transitionOut && s.transitionOut.name])));
+  it('different scripts with the same shape get a different edit; the same script never changes', () => {
+    const a = withText('alpha'); const b = withText('bravo'); const a2 = withText('alpha');
+    planShotEffects(a, STYLES.kinetic); planShotEffects(b, STYLES.kinetic); planShotEffects(a2, STYLES.kinetic);
+    expect(sig(a)).toBe(sig(a2));
+    expect(sig(a)).not.toBe(sig(b));
+    expect(a[0].fxSeed).toBeTruthy();
+  });
+});
+
 describe('planShotEffects', () => {
   it('is deterministic and follows the style mix', () => {
     const a = mkScenes(); const b = mkScenes();

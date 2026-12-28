@@ -13,7 +13,9 @@
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const TEMPLATES = ['photo3d', 'kinetic_title', 'stat3d'];
+const { EXPLAINER, buildExplainerHtml } = require('./explainer-templates');
+
+const TEMPLATES = ['photo3d', 'kinetic_title', 'stat3d', ...EXPLAINER];
 
 const COMMON_JS = `
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
@@ -74,10 +76,12 @@ function kineticTitle({ headline, subline }, w, h, pal) {
   const spans = words.map((x, i) => `<span class="w${i === accent ? ' ac' : ''}">${esc(x)}</span>`).join(' ');
   const body = `<div class="grad"></div><div class="stage"><h1 id="t">${spans}</h1>${subline ? `<p id="s">${esc(subline)}</p>` : ''}</div>`;
   const longest = Math.max(4, ...words.map((x) => x.length));
-  const size = Math.round(Math.min(h * (words.length > 4 ? 0.105 : 0.14), (w * 0.84) / (longest * 0.72))); // longest word must fit the width
+  const capPad = h > w ? Math.round(h * 0.26) : Math.round(h * 0.1); // burned-in captions sit low: keep the card clear of them
+  const lines = Math.min(words.length, 5);
+  const size = Math.round(Math.min(h * (words.length > 4 ? 0.105 : 0.14), (w * 0.84) / (longest * 0.72), (h * 0.46) / (lines * 1.1))); // longest word fits the width, the stack fits the height
   const css = `
 .grad{position:absolute;inset:0;background:radial-gradient(circle at 20% 15%,var(--a),transparent 55%),radial-gradient(circle at 85% 90%,var(--b),transparent 50%),#080a14;opacity:.9}
-.stage{position:absolute;inset:0;perspective:${Math.round(w)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 8%;text-align:center}
+.stage{position:absolute;inset:0;perspective:${Math.round(w)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 8% ${capPad}px;text-align:center}
 h1{margin:0;font-size:${size}px;line-height:1.08;font-weight:900;letter-spacing:-.02em;text-transform:uppercase;transform-style:preserve-3d;text-shadow:0 6px 30px rgba(0,0,0,.45)}
 .w{display:inline-block;transform-origin:50% 100%;will-change:transform}
 .ac{color:#fff;background:linear-gradient(90deg,#fff,var(--b));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
@@ -100,13 +104,14 @@ function stat3d({ headline, subline }, w, h, pal) {
   const m = raw.match(/^([^\d-]*)(-?[\d][\d,]*\.?\d*)(.*)$/);
   const parsed = m ? { pre: m[1], num: parseFloat(m[2].replace(/,/g, '')), dec: (m[2].split('.')[1] || '').length, comma: m[2].includes(','), post: m[3] } : null;
   const body = `<div class="floor"></div><div class="stage"><div class="num" id="num"></div>${subline ? `<p id="s">${esc(subline)}</p>` : ''}</div>`;
+  const capPad = h > w ? Math.round(h * 0.26) : Math.round(h * 0.1);
   const size = Math.round(Math.min(h * (raw.length > 8 ? 0.2 : 0.3), (w * 0.84) / (Math.max(3, raw.length) * 0.52))); // fit the width (phones are narrow)
   const css = `
 body{background:radial-gradient(circle at 50% 40%,#161a30,#05060a 70%)}
 .floor{position:absolute;left:-50%;right:-50%;bottom:-8%;height:60%;transform:perspective(${w}px) rotateX(72deg);transform-origin:50% 100%;
   background-image:linear-gradient(var(--a) 2px,transparent 2px),linear-gradient(90deg,var(--a) 2px,transparent 2px);background-size:${Math.round(w / 12)}px ${Math.round(w / 12)}px;opacity:.35;
   -webkit-mask-image:linear-gradient(transparent,#000 60%)}
-.stage{position:absolute;inset:0;perspective:${Math.round(w * 1.1)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 7%;text-align:center}
+.stage{position:absolute;inset:0;perspective:${Math.round(w * 1.1)}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 7% ${capPad}px;text-align:center}
 .num{position:relative;transform-style:preserve-3d;font-size:${size}px;font-weight:900;letter-spacing:-.03em;white-space:nowrap}
 .num span{position:absolute;left:0;top:0;white-space:nowrap}
 .num .front{position:relative;background:linear-gradient(180deg,#fff,var(--b));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
@@ -131,12 +136,22 @@ window.__ready=Promise.resolve();window.__vpFrame(0);`;
   return shell(w, h, body, css, js, pal);
 }
 
+/** Overlay mode: a transparent page (the footage is dimmed by the compositor, so the frames stay mostly empty and small). */
+function asOverlay(html) {
+  const css = `html,body{background:transparent !important}.grad{display:none !important}.floor{opacity:.16 !important}
+h1,.num,p{text-shadow:0 4px 26px rgba(0,0,0,.7)}`;
+  return html.replace('</style>', `${css}\n</style>`);
+}
+
 function buildHtml(template, data, w, h) {
+  if (EXPLAINER.includes(template)) return buildExplainerHtml(template, data, w, h);
   const pal = palette(data);
-  if (template === 'photo3d') return photo3d(data, w, h, pal);
-  if (template === 'kinetic_title') return kineticTitle(data, w, h, pal);
-  if (template === 'stat3d') return stat3d(data, w, h, pal);
-  throw new Error(`Unknown motion template: ${template}`);
+  let html;
+  if (template === 'photo3d') html = photo3d(data, w, h, pal);
+  else if (template === 'kinetic_title') html = kineticTitle(data, w, h, pal);
+  else if (template === 'stat3d') html = stat3d(data, w, h, pal);
+  else throw new Error(`Unknown motion template: ${template}`);
+  return data && data.overlay && template !== 'photo3d' ? asOverlay(html) : html;
 }
 
 module.exports = { TEMPLATES, buildHtml, palette };

@@ -15,7 +15,7 @@
 
 const fs = require('fs');
 const { runFFmpeg } = require('../video/ffmpeg.helper');
-const { hash01 } = require('../editing/edit-style');
+const { hashS } = require('../editing/edit-style');
 
 const SR = 44100;
 
@@ -114,7 +114,7 @@ function planSfxEvents(scenes) {
       const idx = scene.index ?? si;
       const add = (t, kind, level) => { if (level > 0.01 && t >= 0 && t <= offset + dur) events.push({ t, kind, level }); };
       // scene change
-      if (si > 0 && sx.whoosh && hash01('sw', idx) < sx.sceneWhooshShare) add(offset, 'whoosh', 0.55 * sx.level);
+      if (si > 0 && sx.whoosh && hashS(scene.fxSeed, 'sw', idx) < sx.sceneWhooshShare) add(offset, 'whoosh', 0.55 * sx.level);
       const shots = Array.isArray(scene.shots) ? scene.shots : [];
       shots.forEach((shot, k) => {
         const start = offset + (shot.start ?? 0);
@@ -125,26 +125,35 @@ function planSfxEvents(scenes) {
           if (prev) {
             if (prev.kind === 'punchy') { if (sx.whoosh) add(start, 'whoosh', 0.8 * sx.level); }
             else if (prev.kind === 'soft' && SLIDEY.test(prev.name)) { if (sx.whoosh) add(start, 'whoosh', 0.4 * sx.level); }
-            else if (prev.kind === 'cut' && sx.tick && (scene.energy === 'burst' || si === 0 || hash01('tk', idx, k) < 0.3)) add(start, 'tick', 0.5 * sx.level);
+            else if (prev.kind === 'cut' && sx.tick && (scene.energy === 'burst' || si === 0 || hashS(scene.fxSeed, 'tk', idx, k) < 0.3)) add(start, 'tick', 0.5 * sx.level);
           }
         }
         if (fx.flash && sx.hit) add(start, 'hit', 0.9 * sx.level);
         else if (fx.shake && sx.hit) add(start, 'hit', 0.7 * sx.level);
         else if (fx.punch >= 0.1 && sx.hit) add(start + 0.04, 'thud', 0.6 * sx.level);
-        if (asset && asset.source === 'motion_3d') {
+        const card = shot.overlay && shot.overlay.template ? { template: shot.overlay.template } : (asset && asset.source === 'motion_3d' ? asset : null);
+        if (card) {
           const d = shot.duration || 2;
-          if (asset.template === 'photo3d' && sx.whoosh) add(start + 0.1, 'whoosh', 0.55 * sx.level);
-          if (asset.template === 'stat3d' && sx.hit) { add(start, 'whoosh', 0.5 * sx.level); add(start + Math.min(d * 0.6, 1.6), 'hit', 0.9 * sx.level); }
-          if (asset.template === 'kinetic_title' && sx.tick) [0.1, 0.16, 0.22, 0.28, 0.34].forEach((p) => add(start + p * (d + 0.5), 'tick', 0.6 * sx.level));
-          if (asset.template === 'kinetic_title' && sx.hit) add(start + 0.18 * (d + 0.5), 'thud', 0.6 * sx.level);
+          if (card.template === 'photo3d' && sx.whoosh) add(start + 0.1, 'whoosh', 0.55 * sx.level);
+          if (card.template === 'stat3d' && sx.hit) { add(start, 'whoosh', 0.5 * sx.level); add(start + Math.min(d * 0.6, 1.6), 'hit', 0.9 * sx.level); }
+          if (card.template === 'kinetic_title' && sx.tick) [0.1, 0.16, 0.22, 0.28, 0.34].forEach((p) => add(start + p * (d + 0.5), 'tick', 0.6 * sx.level));
+          if (card.template === 'kinetic_title' && sx.hit) add(start + 0.18 * (d + 0.5), 'thud', 0.6 * sx.level);
         }
       });
+      // explainer card over the scene: a soft whoosh as it slides in, a tick for each row/icon beat
+      if (scene.sceneOverlay && sx.whoosh) {
+        add(offset + 0.05, 'whoosh', 0.45 * sx.level);
+        if (sx.tick) [0.2, 0.34, 0.48].forEach((p) => add(offset + p * Math.min(dur, 7), 'tick', 0.45 * sx.level));
+        if (sx.hit) add(offset + 0.62 * Math.min(dur, 7), 'thud', 0.4 * sx.level);
+      }
       // unsplit scene that is a 3D card
       const a0 = scene.assets && scene.assets[0];
       if (!shots.length && a0 && a0.source === 'motion_3d' && sx.hit) {
         add(offset, 'whoosh', 0.5 * sx.level);
         add(offset + Math.min(dur * 0.6, 1.6), 'hit', 0.9 * sx.level);
       }
+      // closing sting: one soft low hit as the last word lands, just before the end hold
+      if (si === scenes.length - 1 && sx.hit) add(offset + dur, 'thud', 0.45 * sx.level);
     }
     offset += dur;
   });

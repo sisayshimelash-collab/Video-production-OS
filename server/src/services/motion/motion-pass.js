@@ -11,8 +11,9 @@
  */
 
 const path = require('path');
-const { hash01, LIST_OPENER } = require('../editing/edit-style');
+const { hashS, LIST_OPENER } = require('../editing/edit-style');
 const { extractStatToken } = require('../profile/profile-strategy');
+const { planExplainer } = require('./explainer-plan');
 
 const LOCKED_SOURCES = new Set(['ai_generated', 'user_swap', 'custom_upload', 'wikipedia_source', 'web_source', 'motion_3d']);
 const MIN_UNIT = 1.4;
@@ -34,15 +35,57 @@ function statOf(text) {
 }
 const clip = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length <= n ? x : `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}\u2026`; };
 
+/** The sentence of `text` that contains `token` (clean start, unlike a shot fragment). */
+function sentenceWith(text, token) {
+  const parts = String(text || '').split(/(?<=[.!?])\s+(?=[A-Z"'\u201c])/);
+  return parts.find((x) => x.includes(token)) || '';
+}
+
+/** "Number three: the wreck was found on..." -> { headline: 'Number three', subline: 'the wreck was found on September 1\u2026' } */
+function openerCard(text) {
+  const first = String(text || '').split(/(?<=[.!?])\s+(?=[A-Z"'\u201c])/)[0].replace(/\s+/g, ' ').trim();
+  const m = first.match(/^([^:\u2014\u2013-]{2,26}?)\s*[:\u2014\u2013-]\s*(.+)$/);
+  if (m) return { headline: m[1].replace(/[.!?,;]+$/, ''), subline: clip(m[2].replace(/[.!?]+$/, ''), 44) };
+  return { headline: firstWords(first, 4), subline: '' };
+}
+
 const firstWords = (text, n) => String(text || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, n).join(' ').replace(/[,;:.]+$/, '');
+
+/**
+ * The picture an explainer card goes OVER: the best-matching shot's visual, else the scene's own.
+ * Returns { asset, overlay } - overlay=false means there is nothing worth keeping (plain text card): the card brings its own background.
+ */
+function sceneBase(scene) {
+  const shots = Array.isArray(scene.shots) ? scene.shots : [];
+  const withAsset = shots.filter((x) => x.assets && x.assets[0] && x.assets[0].localPath);
+  const best = withAsset.slice().sort((a, b) => ((b.match && b.match.score) || 0) - ((a.match && a.match.score) || 0) || b.duration - a.duration)[0];
+  const asset = (best && best.assets[0]) || (scene.assets && scene.assets[0]) || null;
+  if (!asset) return { asset: null, overlay: false, ok: true };
+  if (LOCKED_SOURCES.has(asset.source)) return { asset, overlay: false, ok: false }; // sources / swaps / AI pictures stay as they are
+  if ((asset.type === 'video' || asset.type === 'image') && asset.localPath) return { asset, overlay: true, ok: true };
+  const plain = asset.type === 'primitive' && (asset.primitive === 'text_card' || asset.primitive === 'black_screen');
+  return { asset, overlay: false, ok: plain };
+}
 
 /** Decide the jobs (pure - easy to test). */
 function planMotion(scenes, style, max = 10) {
   const m = style && style.motion3d;
   if (!m) return [];
   const jobs = [];
+  const ex = style && style.explain;
+  let explained = 0;
   scenes.forEach((scene, si) => {
     const idx = scene.index ?? si;
+    // EXPLAINER card: the narration is acted out by an animated card over a calm, dimmed stock background
+    if (ex && explained < ex.max && (scene.actualDuration || 0) >= ex.minSeconds) {
+      const plan = planExplainer(scene.text, { last: si === scenes.length - 1 });
+      const base = plan ? sceneBase(scene) : null;
+      if (plan && base.ok) {
+        jobs.push({ si, shot: null, scope: 'scene', template: plan.template, prio: -1, overlay: base.overlay, dim: ex.dim, blur: ex.blur, duration: scene.actualDuration, data: plan.data, key: `s${idx}_x` });
+        explained += 1;
+        return; // this scene's picture is the card: no extra 3D cards on top of it
+      }
+    }
     const shots = Array.isArray(scene.shots) && scene.shots.length > 1 ? scene.shots : null;
     // whole-scene cards
     if (!shots) {
@@ -53,7 +96,7 @@ function planMotion(scenes, style, max = 10) {
       return;
     }
     let prevPicked = false;
-    const openerTitle = LIST_OPENER.test(String(scene.text || '')) ? firstWords(String(scene.text).split(/(?<=[.!?])\s/)[0], 6) : null;
+    const openerTitle = LIST_OPENER.test(String(scene.text || '')) ? openerCard(scene.text) : null;
     shots.forEach((shot, k) => {
       const asset = shot.assets && shot.assets[0];
       let picked = false;
@@ -62,18 +105,18 @@ function planMotion(scenes, style, max = 10) {
         const stat = m.stat3d ? statOf(shot.text) : null;
         if (stat) {
           // KEY LINE with a number: the number itself becomes the picture
-          jobs.push({ si, shot: k, template: 'stat3d', prio: 0, duration: shot.duration, data: { headline: stat, subline: clip(shot.text, 70) }, key: `s${idx}_${k}` });
+          jobs.push({ si, shot: k, template: 'stat3d', prio: 0, overlay: true, duration: shot.duration, data: { headline: stat, subline: clip(sentenceWith(scene.text, stat) || shot.text, 46) }, key: `s${idx}_${k}` });
           picked = true;
         } else if (m.stat3d && openerTitle && k === 0) {
           // list opener ("Number two: the crew") gets a flipping title
-          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 0, duration: shot.duration, data: { headline: openerTitle.replace(/[:\u2014-]+\s*/g, ' ').replace(/[.!?]+$/, '') }, key: `s${idx}_${k}` });
+          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 0, overlay: true, duration: shot.duration, data: { headline: openerTitle.headline, subline: openerTitle.subline }, key: `s${idx}_${k}` });
           picked = true;
         } else if (prevPicked) {
           // never two decorative moves in a row
-        } else if (m.kineticHook && si === 0 && k === 0 && imageEligible(asset, shot)) {
-          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 1, duration: shot.duration, data: { headline: firstWords(shot.text || scene.text, 5) }, key: `s${idx}_${k}` });
+        } else if (m.kineticHook && si === 0 && k === 0) {
+          jobs.push({ si, shot: k, template: 'kinetic_title', prio: 1, overlay: true, duration: shot.duration, data: { headline: firstWords(shot.text || scene.text, 5) }, key: `s${idx}_${k}` });
           picked = true;
-        } else if (imageEligible(asset, shot) && hash01('p3d', idx, k) < m.photo3dShare) {
+        } else if (imageEligible(asset, shot) && hashS(scene.fxSeed, 'p3d', idx, k) < m.photo3dShare) {
           jobs.push({ si, shot: k, template: 'photo3d', prio: 2, duration: shot.duration, data: { imagePath: asset.localPath }, key: `s${idx}_${k}` });
           picked = true;
         }
@@ -87,8 +130,9 @@ function planMotion(scenes, style, max = 10) {
   });
   // over the cap: key lines first (numbers, list titles), then the hook, then decorative photo moves; keep video order
   const rank = (j) => (j.prio == null ? 0 : j.prio);
-  const keep = new Set([...jobs].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(0, max)));
-  return jobs.filter((j) => keep.has(j));
+  const others = jobs.filter((j) => j.scope !== 'scene'); // explainer cards have their own cap (style.explain.max)
+  const keep = new Set([...others].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(0, max)));
+  return jobs.filter((j) => j.scope === 'scene' || keep.has(j));
 }
 
 /**
@@ -103,9 +147,33 @@ async function applyMotionPass(scenes, ctx) {
   for (const j of jobs) {
     const scene = out[j.si];
     try {
-      const outPath = path.join(outDir, `motion_${j.key}_${j.template}.mp4`);
-      const res = await record({ template: j.template, data: j.data, duration: j.duration + MARGIN, outPath });
+      if (j.scope === 'scene') {
+        const { asset: base } = sceneBase(scene);
+        const out0 = path.join(outDir, `explain_${j.key}_${j.template}.${j.overlay ? 'webm' : 'mp4'}`);
+        const r = await record({ template: j.template, data: j.data, duration: j.duration + MARGIN, outPath: out0, overlay: !!j.overlay });
+        if (j.overlay) {
+          // card on top of ONE calm background picture (the best of the scene's shots), dimmed and softened at render time
+          scene.assets = [base];
+          scene.shots = [];
+          scene.sceneOverlay = { path: r.path, template: j.template, source: 'motion_3d', duration: r.duration, dim: j.dim, blur: j.blur };
+        } else {
+          scene.assets = [{ type: 'video', source: 'motion_3d', template: j.template, localPath: r.path, duration: r.duration, provider: 'motion', providerId: j.key, baseAsset: base, attribution: null }];
+          scene.shots = [];
+        }
+        summary.made += 1;
+        summary.byTemplate[j.template] = (summary.byTemplate[j.template] || 0) + 1;
+        continue;
+      }
+      const outPath = path.join(outDir, `motion_${j.key}_${j.template}.${j.overlay ? 'webm' : 'mp4'}`);
+      const res = await record({ template: j.template, data: j.data, duration: j.duration + MARGIN, outPath, overlay: !!j.overlay });
       const base = j.shot == null ? scene.assets[0] : scene.shots[j.shot].assets[0];
+      if (j.overlay && j.shot != null) {
+        // laid OVER the shot's own footage: the visual stays, the card floats on top
+        scene.shots[j.shot].overlay = { path: res.path, template: j.template, source: 'motion_3d', duration: res.duration };
+        summary.made += 1;
+        summary.byTemplate[j.template] = (summary.byTemplate[j.template] || 0) + 1;
+        continue;
+      }
       const asset = { type: 'video', source: 'motion_3d', template: j.template, localPath: res.path, duration: res.duration, provider: 'motion', providerId: j.key, baseAsset: base, attribution: null };
       if (j.shot == null) scene.assets = [asset, ...scene.assets.slice(1)];
       else {
@@ -123,4 +191,4 @@ async function applyMotionPass(scenes, ctx) {
   return { scenes: out, summary };
 }
 
-module.exports = { statOf, planMotion, applyMotionPass, imageEligible };
+module.exports = { statOf, planMotion, applyMotionPass, imageEligible, sceneBase };
