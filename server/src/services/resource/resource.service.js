@@ -1645,6 +1645,10 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
       summary.edit = { style: options.editStyle.id, ...planShotEffects(finalScenes, options.editStyle) };
       const post = [options.editStyle.fx.vignette ? "vignette=PI/6" : "", options.editStyle.fx.grain ? "noise=alls=7:allf=t" : ""].filter(Boolean).join(",");
       if (post) finalScenes.forEach((sc) => { if (Array.isArray(sc.shots) && sc.shots.length > 1) sc.editPost = post; });
+      // one colour look per script, so every scene matches (VPOS_LOOK=none to turn off, or a look id to force one)
+      const { resolveLook } = require("../editing/looks");
+      const lookId = resolveLook(options.editStyle, finalScenes[0]?.fxSeed || "", config.features?.look === "auto" ? "" : config.features?.look);
+      if (lookId) { finalScenes.forEach((sc) => { sc.look = lookId; }); summary.edit.look = lookId; }
       log.info(summary.edit, "Edit style applied");
 
       // 3D / motion graphics (stills floating in 3D, counting numbers, flipping titles)

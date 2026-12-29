@@ -47,6 +47,20 @@ describeIf('renderShotsClip', () => {
     expect(fs.readdirSync(dir).filter((f) => f.includes('_shot'))).toHaveLength(0); // temp segments cleaned up
   }, 120000);
 
+  it('renders camera moves on video shots and a colour look, at the exact duration', async () => {
+    const sc = mk([2, 2.4, 2, 3]);
+    sc.shots[3].fx = { cam: 'roll', camAmp: 0.08, camDur: 3 };
+    sc.shots[3].transitionOut = undefined;
+    sc.shots.forEach((s, k) => { if (k < 3) s.transitionOut = { name: 'fade', dur: 0.2 }; });
+    sc.look = 'teal_orange';
+    const out = path.join(dir, 'cam.mp4');
+    await renderShotsClip(sc, out, log, 640, 360, 30, null);
+    const { applyLook } = require('./grade');
+    const { lookFilter } = require('../editing/looks');
+    expect(await applyLook(out, lookFilter(sc.look, 640, 360), log)).toBe(true);
+    expect(Math.abs(dur(out) - 9.4)).toBeLessThan(0.15);
+  }, 180000);
+
   it('hard-cuts when a shot is too short to fade', async () => {
     const out = path.join(dir, 'cut.mp4');
     await renderShotsClip(mk([3, 0.6, 2]), out, log, 640, 360, 30, null);

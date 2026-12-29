@@ -73,4 +73,25 @@ async function addEndHold(videoPath, seconds, log, { preset = 'veryfast', crf = 
   }
 }
 
-module.exports = { adaptiveDim, lumaFix, measureLuma, gradable, addEndHold, TARGET_LUMA };
+/**
+ * Applies a colour/texture filter chain to a finished scene clip, in place. Non-fatal: any failure leaves the
+ * clip exactly as it was. The picture length is kept (-t) so audio sync is never touched.
+ */
+async function applyLook(clipPath, filter, log, { preset = 'veryfast', crf = 20, duration = null } = {}) {
+  if (!filter) return false;
+  const tmp = `${clipPath}.look.mp4`;
+  try {
+    const args = ['-y', '-i', clipPath, '-vf', `${filter},format=yuv420p`];
+    if (duration) args.push('-t', String(duration));
+    args.push('-an', '-c:v', 'libx264', '-preset', preset, '-crf', String(crf), tmp);
+    await runFFmpeg(args, log);
+    fs.renameSync(tmp, clipPath);
+    return true;
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    if (log) log.warn({ err: err.message }, 'Look failed - scene keeps its original colour');
+    return false;
+  }
+}
+
+module.exports = { applyLook, adaptiveDim, lumaFix, measureLuma, gradable, addEndHold, TARGET_LUMA };

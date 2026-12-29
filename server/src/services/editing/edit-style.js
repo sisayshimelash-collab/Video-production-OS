@@ -21,7 +21,7 @@ const STYLES = {
     hook: { seconds: 4, shot: 1.3 },                // opening burst
     burst: { shot: 1.0 },                           // lists / climaxes
     transitions: { cutShare: 0.55, punchyShare: 0.18, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'wipeleft', 'circleopen', 'radial'], softDur: 0.22, punchyDur: 0.28, cutDur: 0.07 },
-    fx: { punchInShare: 0.35, shakeShare: 0.1, flashShare: 0.08, grain: false, vignette: true },
+    fx: { punchInShare: 0.35, shakeShare: 0.1, flashShare: 0.08, grain: false, vignette: true, cam: { share: 0.3, amp: 0.06 } },
     motion3d: { photo3dShare: 0.18, stat3d: true, kineticHook: false },
     explain: { max: 3, minSeconds: 3, dim: 0.4, blur: 4 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 1, sceneWhooshShare: 0.35 },
@@ -33,7 +33,7 @@ const STYLES = {
     hook: { seconds: 3, shot: 0.9 },
     burst: { shot: 0.8 },
     transitions: { cutShare: 0.35, punchyShare: 0.4, soft: ['fade', 'smoothleft'], punchy: ['zoomin', 'fadewhite', 'slideleft', 'slideright', 'wipeleft', 'circleopen', 'radial', 'pixelize', 'hblur'], softDur: 0.18, punchyDur: 0.24, cutDur: 0.07 },
-    fx: { punchInShare: 0.55, shakeShare: 0.18, flashShare: 0.15, grain: false, vignette: true },
+    fx: { punchInShare: 0.55, shakeShare: 0.18, flashShare: 0.15, grain: false, vignette: true, cam: { share: 0.45, amp: 0.09 } },
     motion3d: { photo3dShare: 0.3, stat3d: true, kineticHook: true },
     explain: { max: 2, minSeconds: 2.6, dim: 0.4, blur: 4 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 1, sceneWhooshShare: 0.7 },
@@ -45,7 +45,7 @@ const STYLES = {
     hook: { seconds: 0, shot: 0 },
     burst: { shot: 1.6 },
     transitions: { cutShare: 0.25, punchyShare: 0.03, soft: ['fade', 'fadeblack', 'smoothleft', 'smoothright'], punchy: ['zoomin', 'fadewhite'], softDur: 0.45, punchyDur: 0.35, cutDur: 0.07 },
-    fx: { punchInShare: 0.1, shakeShare: 0, flashShare: 0, grain: true, vignette: true },
+    fx: { punchInShare: 0.1, shakeShare: 0, flashShare: 0, grain: true, vignette: true, cam: { share: 0.55, amp: 0.05 } },
     motion3d: { photo3dShare: 0.08, stat3d: true, kineticHook: false },
     explain: { max: 1, minSeconds: 3.5, dim: 0.4, blur: 5 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: true, whoosh: true, hit: true, tick: false, level: 0.6, sceneWhooshShare: 0.15 },
@@ -57,7 +57,7 @@ const STYLES = {
     hook: { seconds: 0, shot: 0 },
     burst: { shot: 1.3 },
     transitions: { cutShare: 0.3, punchyShare: 0, soft: ['fade', 'smoothleft', 'smoothright'], punchy: ['fade'], softDur: 0.3, punchyDur: 0.3, cutDur: 0.07 },
-    fx: { punchInShare: 0.15, shakeShare: 0, flashShare: 0, grain: false, vignette: true },
+    fx: { punchInShare: 0.15, shakeShare: 0, flashShare: 0, grain: false, vignette: true, cam: { share: 0.2, amp: 0.04 } },
     motion3d: { photo3dShare: 0, stat3d: true, kineticHook: false },
     explain: { max: 8, minSeconds: 2.4, dim: 0.45, blur: 6 },
     sfx: { enabled: true, whoosh: true, hit: true, tick: true, level: 0.8, sceneWhooshShare: 0.2 },
@@ -69,7 +69,7 @@ const STYLES = {
     hook: { seconds: 0, shot: 0 },
     burst: { shot: 2.0 },
     transitions: { cutShare: 0.1, punchyShare: 0, soft: ['fade', 'smoothleft'], punchy: ['fade'], softDur: 0.4, punchyDur: 0.4, cutDur: 0.07 },
-    fx: { punchInShare: 0, shakeShare: 0, flashShare: 0, grain: false, vignette: false },
+    fx: { punchInShare: 0, shakeShare: 0, flashShare: 0, grain: false, vignette: false, cam: { share: 0.25, amp: 0.04 } },
     motion3d: { photo3dShare: 0.04, stat3d: false, kineticHook: false },
     explain: { max: 3, minSeconds: 3.5, dim: 0.4, blur: 5 },                     // animated explainer cards over a dimmed stock background
     sfx: { enabled: false, whoosh: false, hit: false, tick: false, level: 0, sceneWhooshShare: 0 },

@@ -11,7 +11,8 @@ const { burnCaptions } = require("../captions/caption.service");
 const { renderTextCardClip } = require("./textcard.renderer");
 const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
 const { fxFilter } = require("../editing/shot-effects");
-const { lumaFix, measureLuma, gradable, addEndHold, adaptiveDim } = require("./grade");
+const { lumaFix, measureLuma, gradable, addEndHold, adaptiveDim, applyLook } = require("./grade");
+const { lookFilter } = require("../editing/looks");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -1305,6 +1306,10 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
 /** Renders one scene's silent clip; an explainer card (scene.sceneOverlay) is laid over the finished background. */
 async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
   await renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+  // colour look: stock footage only, applied before any card so cards keep their own colours
+  if (scene.look && (scene.shots || [scene]).some((x) => (x.assets || []).some(gradable))) {
+    await applyLook(clipPath, lookFilter(scene.look, outputWidth, outputHeight), log);
+  }
   const ov = scene.sceneOverlay;
   if (ov && ov.path && fs.existsSync(ov.path)) {
     await overlayCard(clipPath, ov.path, outputWidth, outputHeight, outputFps, log, { dim: ov.dim, blur: ov.blur });

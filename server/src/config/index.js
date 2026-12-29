@@ -200,6 +200,9 @@ const config = {
     endHold: parseFloat(optionalEnv("VPOS_END_HOLD", "0.6")),
     // AI-chosen data cards (numbers, bars, rings, timelines...) for scenes the rule planner skipped.
     aiCards: optionalEnv("VPOS_AI_CARDS", "true") === "true",
+    // Camera moves on stock footage shots, and a colour look per script (auto | none | teal_orange | warm | cool | faded_film | bleach | mono_tint | vhs | glow | grain | vignette).
+    camMoves: optionalEnv("VPOS_CAM_MOVES", "true") === "true",
+    look: optionalEnv("VPOS_LOOK", "auto"),
     // Crossfade length between shots, seconds (0 = hard cuts).
     shotFade: parseFloat(optionalEnv("VPOS_SHOT_FADE", "0.2")),
     visionMaxRepairs: parseInt(optionalEnv("VPOS_VISION_MAX_REPAIRS", "8"), 10),
