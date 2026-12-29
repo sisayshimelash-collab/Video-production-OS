@@ -277,15 +277,18 @@ describe('buildEntityQuery', () => {
     expect(query).toBe('Lionel Messi');
   });
 
-  test('builds query with entity name and visual context terms', () => {
-    const entity = { name: 'Lionel Messi', type: 'person' };
-    const context = 'Lionel Messi scored his first goal in the stadium';
-    
-    const query = buildEntityQuery(entity, context);
-    
-    expect(query).toContain('Lionel Messi');
-    expect(query).toContain('goal');
-    expect(query).toContain('stadium');
+  test('person: searches by name alone (Commons covers named people well)', () => {
+    const query = buildEntityQuery({ name: 'Lionel Messi', type: 'person' }, 'Lionel Messi scored his first goal in the museum');
+
+    expect(query).toBe('Lionel Messi');
+  });
+
+  test('place and event: name plus up to 3 visual context terms', () => {
+    const query = buildEntityQuery({ name: 'Louvre', type: 'place' }, 'The goal was a discovery at the museum');
+
+    expect(query).toContain('Louvre');
+    expect(query).toContain('discovery');
+    expect(query).toContain('museum');
   });
 
   test('limits query to 80 characters by truncating context terms', () => {
@@ -324,15 +327,15 @@ describe('buildEntityQuery', () => {
   });
 
   test('handles different entity types with same logic', () => {
-    const contextText = 'The trophy ceremony at the stadium';
+    const contextText = 'The trophy ceremony at the museum';
     
     const person = buildEntityQuery({ name: 'John Doe', type: 'person' }, contextText);
     const place = buildEntityQuery({ name: 'Stadium', type: 'place' }, contextText);
     const org = buildEntityQuery({ name: 'Club', type: 'organization' }, contextText);
     const event = buildEntityQuery({ name: 'Final', type: 'event' }, contextText);
     
-    // All should contain trophy, ceremony, or stadium
-    expect(person).toContain('trophy');
+    // people are searched by name alone; every other type gets the niche-neutral context terms
+    expect(person).toBe('John Doe');
     expect(place).toContain('trophy');
     expect(org).toContain('trophy');
     expect(event).toContain('trophy');
@@ -343,11 +346,12 @@ describe('buildEntityQuery', () => {
 
 describe('extractContextTerms', () => {
   test('extracts visual nouns from text', () => {
-    const text = 'The player scored a goal in the stadium';
+    const text = 'The scientist made a discovery at the museum';
     const terms = extractContextTerms(text, 3);
     
-    expect(terms).toContain('goal');
-    expect(terms).toContain('stadium');
+    expect(terms).toContain('scientist');
+    expect(terms).toContain('discovery');
+    expect(terms).toContain('museum');
   });
 
   test('returns empty array when no visual nouns present', () => {
@@ -370,37 +374,37 @@ describe('extractContextTerms', () => {
   });
 
   test('extracts terms in order of appearance', () => {
-    const text = 'The trophy was awarded during the celebration at the stadium';
+    const text = 'The trophy was awarded during the celebration at the museum';
     const terms = extractContextTerms(text, 3);
     
     expect(terms[0]).toBe('trophy');
     expect(terms[1]).toBe('celebration');
-    expect(terms[2]).toBe('stadium');
+    expect(terms[2]).toBe('museum');
   });
 
   test('handles case-insensitive matching', () => {
-    const text = 'The GOAL was scored in the Stadium with a CROWD watching';
+    const text = 'The GOAL was reached in the Museum with a CROWD watching';
     const terms = extractContextTerms(text, 3);
     
     expect(terms).toContain('goal');
-    expect(terms).toContain('stadium');
+    expect(terms).toContain('museum');
     expect(terms).toContain('crowd');
   });
 
   test('removes duplicate terms', () => {
-    const text = 'goal goal goal stadium stadium';
+    const text = 'goal goal goal museum museum';
     const terms = extractContextTerms(text, 5);
     
     expect(terms).toHaveLength(2);
     expect(terms).toContain('goal');
-    expect(terms).toContain('stadium');
+    expect(terms).toContain('museum');
   });
 
   test('recognizes all visual nouns from design spec', () => {
+    // niche-neutral vocabulary: people, events, places, nature, objects (not football-specific)
     const visualNouns = [
-      'goal', 'celebration', 'stadium', 'crowd', 'training',
-      'match', 'trophy', 'portrait', 'action', 'uniform',
-      'pitch', 'fans', 'ceremony', 'team'
+      'goal', 'celebration', 'crowd', 'training', 'match', 'trophy', 'portrait', 'action', 'ceremony', 'team',
+      'museum', 'landscape', 'statue', 'discovery', 'scientist', 'monument',
     ];
     
     visualNouns.forEach(noun => {
@@ -411,7 +415,7 @@ describe('extractContextTerms', () => {
   });
 
   test('ignores non-visual nouns', () => {
-    const text = 'player football soccer game sport league season';
+    const text = 'player football soccer league season something interesting';
     const terms = extractContextTerms(text, 10);
     
     // None of these words should be extracted as they're not in the visual nouns list

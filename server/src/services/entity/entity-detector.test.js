@@ -18,8 +18,16 @@ const mockLog = {
   child: jest.fn(() => mockLog),
 };
 
+// These tests must not depend on a developer's .env: with a key present the service would call Gemini for real.
+const KEYS = ["VPOS_GEMINI_API_KEY", "GEMINI_API_KEY"];
+let savedKeys;
 beforeEach(() => {
   jest.clearAllMocks();
+  savedKeys = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  KEYS.forEach((k) => delete process.env[k]);
+});
+afterEach(() => {
+  KEYS.forEach((k) => { if (savedKeys[k] === undefined) delete process.env[k]; else process.env[k] = savedKeys[k]; });
 });
 
 describe("detectEntities", () => {
@@ -35,13 +43,14 @@ describe("detectEntities", () => {
     expect(Array.isArray(result.entities)).toBe(true);
   });
 
-  test("logs debug message during execution", async () => {
-    const narration = "Test narration text";
-    const context = {};
+  test("says so (warn) when it skips detection because no key is configured", async () => {
+    const result = await detectEntities("Test narration text", {}, mockLog);
 
-    await detectEntities(narration, context, mockLog);
-
-    expect(mockLog.debug).toHaveBeenCalled();
+    expect(result.entities).toEqual([]);
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ narration: expect.any(String) }),
+      expect.stringContaining("No Gemini API key")
+    );
   });
 
   describe("Gemini prompt construction (to be implemented in task 3.1)", () => {
@@ -108,15 +117,14 @@ describe("batchDetectEntities", () => {
     expect(result[1]).toHaveProperty("entityDetection");
   });
 
-  test("logs scene count during execution", async () => {
+  test("logs the scene count when it skips the batch for lack of a key", async () => {
     const scenes = [{ index: 0, text: "Test scene" }];
-    const fullScript = "Test script";
 
-    await batchDetectEntities(scenes, fullScript, mockLog);
+    await batchDetectEntities(scenes, "Test script", mockLog);
 
-    expect(mockLog.debug).toHaveBeenCalledWith(
+    expect(mockLog.warn).toHaveBeenCalledWith(
       expect.objectContaining({ sceneCount: 1 }),
-      expect.any(String)
+      expect.stringContaining("No Gemini API key")
     );
   });
 

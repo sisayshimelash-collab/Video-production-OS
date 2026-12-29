@@ -240,7 +240,7 @@ describe('searchImagesByEntity', () => {
     expect(results[0].height).toBe(1280);
     expect(mockLog.debug).toHaveBeenCalledWith(
       expect.objectContaining({ width: 1280, height: 720 }),
-      'Image filtered out: below 1920x1080 resolution'
+      'Image filtered out: below 1200x900 resolution'
     );
   });
 
@@ -344,10 +344,10 @@ describe('searchImagesByEntity', () => {
                 title: 'File:Test.jpg',
                 imageinfo: [{
                   url: 'https://example.com/test.jpg',
-                  width: 1600,
-                  height: 900,
-                  thumbwidth: 1600,
-                  thumbheight: 900,
+                  width: 1000,
+                  height: 700,
+                  thumbwidth: 1000,
+                  thumbheight: 700,
                   mime: 'image/jpeg',
                   extmetadata: {
                     LicenseShortName: { value: 'CC BY 3.0' },
@@ -362,7 +362,7 @@ describe('searchImagesByEntity', () => {
 
     await expect(
       searchImagesByEntity(entity, 'context', 1, mockLog)
-    ).rejects.toThrow('none met quality (1920x1080) and license requirements');
+    ).rejects.toThrow('none met quality requirements');
   });
 });
 

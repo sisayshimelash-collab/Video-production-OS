@@ -57,7 +57,9 @@ describe("EntityCacheService — Entity Image Caching (Task 8.4)", () => {
   beforeEach(() => {
     // Create unique cache file for each test
     const testName = expect.getState().currentTestName;
-    cacheFilePath = path.join(TEST_CACHE_DIR, `cache-${testName}-${Date.now()}.json`);
+    // the test name is long and contains characters (':', '—', spaces) that make a poor file name (EINVAL): hash it
+    const safeName = require("crypto").createHash("sha1").update(String(testName)).digest("hex").slice(0, 12);
+    cacheFilePath = path.join(TEST_CACHE_DIR, `cache-${safeName}-${Date.now()}.json`);
     cacheService = new EntityCacheService(cacheFilePath, mockLog);
   });
 
@@ -328,12 +330,13 @@ describe("EntityCacheService — Entity Image Caching (Task 8.4)", () => {
       expect(result).toBeNull(); // Empty cache, no entry
     });
 
-    test("Failed cache write logs warning but continues", async () => {
-      // Arrange: Create a read-only directory to cause write failure
-      const readOnlyDir = path.join(TEST_CACHE_DIR, "readonly");
-      fs.mkdirSync(readOnlyDir, { recursive: true });
-      const readOnlyCacheFile = path.join(readOnlyDir, "cache.json");
-      fs.chmodSync(readOnlyDir, 0o444); // Read-only
+    test("Failed cache write logs the error instead of failing silently", async () => {
+      // Arrange: make the write impossible in a way that does not depend on file permissions
+      // (chmod is a no-op on some mounts, e.g. NTFS/exFAT): the cache path's "directory" is a regular file.
+      const blocker = path.join(TEST_CACHE_DIR, "blocker-file");
+      fs.mkdirSync(TEST_CACHE_DIR, { recursive: true });
+      fs.writeFileSync(blocker, "not a directory");
+      const impossibleCacheFile = path.join(blocker, "cache.json");
 
       const logWarnings = [];
       const testLog = {
@@ -344,11 +347,10 @@ describe("EntityCacheService — Entity Image Caching (Task 8.4)", () => {
         child: jest.fn(() => testLog),
       };
 
-      // Act: Try to write to read-only directory
-      const service = new EntityCacheService(readOnlyCacheFile, testLog);
-
-      try {
-        await service.setEntityImage("Test", {
+      // Act
+      const service = new EntityCacheService(impossibleCacheFile, testLog);
+      await expect(
+        service.setEntityImage("Test", {
           url: "http://example.com",
           providerId: "test",
           provider: "wikimedia",
@@ -357,15 +359,10 @@ describe("EntityCacheService — Entity Image Caching (Task 8.4)", () => {
           licenseType: "CC0",
           width: 1920,
           height: 1080,
-        });
-      } catch (err) {
-        // Expected to throw
-      }
+        })
+      ).rejects.toBeDefined();
 
-      // Clean up permissions
-      fs.chmodSync(readOnlyDir, 0o755);
-
-      // Assert: Should have logged an error
+      // Assert: the failure was reported, not swallowed
       expect(logWarnings.length > 0 || testLog.error.mock.calls.length > 0).toBe(true);
     });
   });

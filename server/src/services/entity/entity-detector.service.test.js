@@ -69,8 +69,10 @@ describe("Entity Detector Service", () => {
 
       expect(prompt).toContain("GOOD:");
       expect(prompt).toContain("BAD:");
-      expect(prompt).toContain("Neil Armstrong");
-      expect(prompt).toContain("Apollo 11");
+      // the prompt is niche-neutral (people, places, events, organizations), so it teaches with these examples
+      expect(prompt).toContain("Marie Curie");
+      expect(prompt).toContain("World War II");
+      expect(prompt).toContain("the scientist");
     });
 
     test("specifies confidence scoring guidance", () => {

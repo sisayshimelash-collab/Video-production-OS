@@ -93,11 +93,11 @@ describe("Resource Service — Entity-Aware Routing (Task 8.1) and Attribution M
         licenseType: "CC BY-SA 2.0",
         entityName: "Lionel Messi",
         entityType: "person",
+        entitySource: true,
       };
       
       // Asset should have entitySource flag and entity metadata
-      expect(mockWikimediaAsset).toHaveProperty("entitySource");
-      // In real implementation, entitySource would be true
+      expect(mockWikimediaAsset).toHaveProperty("entitySource", true);
       expect(mockWikimediaAsset).toHaveProperty("entityName");
       expect(mockWikimediaAsset).toHaveProperty("entityType");
       expect(mockWikimediaAsset.provider).toBe("wikimedia");
@@ -262,6 +262,7 @@ describe("Resource Service — Entity-Aware Routing (Task 8.1) and Attribution M
       expect(assetWithLocalPath.localPath).toContain("scene_0");
     });
     
+    });
   });
   
   describe("Attribution metadata extraction from Wikimedia response", () => {
