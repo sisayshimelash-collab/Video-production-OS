@@ -9,7 +9,7 @@
 
 require('dotenv').config();
 const bcrypt = require('bcrypt');
-const { pool } = require('./src/db/connection');
+const { pool } = require('../src/db/connection');
 
 async function resetPassword(email, newPassword) {
   try {

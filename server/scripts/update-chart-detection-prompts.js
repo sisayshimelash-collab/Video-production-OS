@@ -1,11 +1,11 @@
 'use strict';
 
 require('dotenv').config();
-const { pool } = require('./src/db/connection');
+const { pool } = require('../src/db/connection');
 const { 
   DECISION_PRINCIPLES_PROMPT, 
   DEEP_WIRING_PROMPT 
-} = require('./src/services/parser/niche-prompts/data-driven-niches.prompt');
+} = require('../src/services/parser/niche-prompts/data-driven-niches.prompt');
 
 /**
  * Migration Script: Add Chart Detection Prompts to Data-Driven Niches

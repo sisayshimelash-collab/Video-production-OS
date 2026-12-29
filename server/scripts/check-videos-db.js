@@ -6,7 +6,7 @@
  * Run with: node check-videos-db.js
  */
 
-const { pool } = require('./src/db/connection');
+const { pool } = require('../src/db/connection');
 
 async function checkVideos() {
   try {

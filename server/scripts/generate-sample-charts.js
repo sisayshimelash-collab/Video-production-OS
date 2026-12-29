@@ -10,8 +10,8 @@
 
 const path = require('path');
 const fs = require('fs');
-const logger = require('./src/lib/logger');
-const quickchartProvider = require('./src/services/resource/providers/quickchart.provider');
+const logger = require('../src/lib/logger');
+const quickchartProvider = require('../src/services/resource/providers/quickchart.provider');
 
 const log = logger.child({ script: 'generate-sample-charts' });
 
@@ -21,7 +21,7 @@ async function generateSampleCharts() {
   console.log('╚═══════════════════════════════════════════════════════════╝\n');
 
   // Create output directory
-  const outputDir = path.join(__dirname, 'sample-charts');
+  const outputDir = path.join(__dirname, '..', 'sample-charts');
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
