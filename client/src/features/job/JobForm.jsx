@@ -77,21 +77,21 @@ const FISH_VOICE_OPTIONS = [
 const DEFAULT_VOICE = VOICE_OPTIONS[0].value
 const DEFAULT_FISH_VOICE = FISH_VOICE_OPTIONS[0].value
 const DEFAULT_VIDEO_MODE = 'documentary'
-const DEFAULT_TTS_PROVIDER = 'edge-tts'
+const DEFAULT_TTS_PROVIDER = 'fish-audio'
 
 /**
  * Available TTS provider options
  */
 const TTS_PROVIDERS = [
   {
+    value: 'fish-audio',
+    label: 'Fish Audio',
+    badge: 'Premium quality · Natural delivery · Free model available',
+  },
+  {
     value: 'edge-tts',
     label: 'Edge-TTS (Microsoft)',
     badge: 'Free · 100+ Voices · Word Timings',
-  },
-  {
-    value: 'fish-audio',
-    label: 'Fish Audio FREE',
-    badge: 'Free · Premium Quality · Fast',
   },
 ]
 

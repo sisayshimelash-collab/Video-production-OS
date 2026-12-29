@@ -28,7 +28,9 @@ function optionalEnv(key, defaultValue = "") {
 const VALID_TTS_PROVIDERS = ["mock", "elevenlabs", "openai", "edge-tts", "fish-audio"];
 const VALID_LOG_LEVELS = ["debug", "info", "warn", "error"];
 
-const ttsProvider = optionalEnv("VPOS_TTS_PROVIDER", "mock");
+// Fish Audio is the primary voice. `mock` writes SILENT audio, so it is only the default under test; a real
+// run needs a real provider, and the checks below fail fast when its key is missing.
+const ttsProvider = optionalEnv("VPOS_TTS_PROVIDER", process.env.NODE_ENV === "test" ? "mock" : "fish-audio");
 if (!VALID_TTS_PROVIDERS.includes(ttsProvider)) {
   throw new Error(
     `Invalid VPOS_TTS_PROVIDER: "${ttsProvider}". Must be one of: ${VALID_TTS_PROVIDERS.join(", ")}`,
@@ -43,6 +45,9 @@ if (!VALID_LOG_LEVELS.includes(logLevel)) {
 }
 
 // Validate API keys for providers that require them
+if (ttsProvider === "mock" && process.env.NODE_ENV !== "test") {
+  console.warn("[config] VPOS_TTS_PROVIDER=mock: videos will have SILENT narration. Set fish-audio or edge-tts for a real voice.");
+}
 if (ttsProvider === "elevenlabs" && !process.env.VPOS_ELEVENLABS_API_KEY) {
   throw new Error(
     'VPOS_TTS_PROVIDER is "elevenlabs" but VPOS_ELEVENLABS_API_KEY is not set',

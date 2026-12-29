@@ -55,6 +55,20 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Readiness: database + the dependency checks from startup. 503 when a render dependency or the DB is down.
+app.get('/health/ready', async (req, res) => {
+  let database = { ok: true };
+  try { await require('./db/connection').testConnection(); } catch (err) { database = { ok: false, message: err.message }; }
+  const pre = req.app.locals.preflight || { checks: [], ok: true };
+  const ok = database.ok && pre.ok;
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'ready' : 'degraded',
+    database,
+    checks: pre.checks.map((c) => ({ name: c.name, ok: c.ok, message: c.message, ...(c.ok ? {} : { fix: c.fix }) })),
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/videos', videosRoutes);

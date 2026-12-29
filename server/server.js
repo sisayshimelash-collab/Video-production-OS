@@ -7,6 +7,7 @@ const logger = require('./src/lib/logger');
 const app = require('./src/app');
 const { validateFFmpeg } = require('./src/services/video/ffmpeg.helper');
 const { testConnection } = require('./src/db/connection');
+const { runPreflight } = require('./src/lib/preflight');
 const fs = require('fs');
 
 // ─── Process-level crash guards ───────────────────────────────────────────────
@@ -50,6 +51,19 @@ async function start() {
     logger.info({ version }, 'FFmpeg validated');
   } catch (err) {
     logger.error({ err: err.message }, 'FFmpeg validation failed — server will not start');
+    process.exit(1);
+  }
+
+  // Render dependencies: FFmpeg encoders, Chrome, writable storage, the voice provider.
+  // Production stops on an error-level problem; development logs it with the fix and carries on.
+  const preflight = await runPreflight(config);
+  app.locals.preflight = preflight;
+  for (const c of preflight.checks) {
+    if (c.ok) logger.info({ check: c.name }, c.message);
+    else logger[c.level === 'error' ? 'error' : 'warn']({ check: c.name, fix: c.fix }, c.message);
+  }
+  if (!preflight.ok && process.env.NODE_ENV === 'production') {
+    logger.error({ errors: preflight.errors.map((e) => e.name) }, 'Pre-flight failed — server will not start in production');
     process.exit(1);
   }
 
