@@ -1654,6 +1654,8 @@ async function fetchAllSceneAssets(scenes, jobId, log, onProgress, modeConfig = 
           const recorder = require("../sources/source-recorder");
           const { recordMotionClip } = require("../motion/motion-recorder");
           const { applyMotionPass } = require("../motion/motion-pass");
+          // Tier 1 AI cards: the model picks a data card (number, bars, ring, timeline...) for scenes the rules left bare
+          if (config.features?.aiCards !== false) await require("../motion/card-spec").planCardSpecs(finalScenes, options.editStyle, config.gemini?.apiKey || "", log);
           const outDir = path.join(config.storage.jobs, jobId, "assets");
           fs.mkdirSync(outDir, { recursive: true });
           const mw = modeConfig?.resolution?.width ?? 1920;

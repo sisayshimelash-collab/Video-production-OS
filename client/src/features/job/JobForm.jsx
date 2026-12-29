@@ -110,6 +110,7 @@ export function JobForm({ onSubmit, disabled }) {
   const [autoMode, setAutoMode]     = useState(true) // zero-config: AI chooses niche/voice/style from the script
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
+  const [videoModeTouched, setVideoModeTouched] = useState(false) // Auto mode only sends the format when you picked one
   const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
   const [useWikimedia, setUseWikimedia] = useState(true) // Wikimedia enabled by default
   const [allowQuoteCards, setAllowQuoteCards] = useState(false) // Quote cards disabled by default
@@ -184,6 +185,7 @@ export function JobForm({ onSubmit, disabled }) {
         if (pace) autoJob.pace = pace
         if (matchMode) autoJob.matchMode = matchMode
         if (editStyle) autoJob.editStyle = editStyle
+        if (videoModeTouched) autoJob.videoMode = videoMode
         onSubmit(autoJob)
         return
       }
@@ -431,7 +433,7 @@ export function JobForm({ onSubmit, disabled }) {
           <select
             id="video-mode-select"
             value={videoMode}
-            onChange={(e) => setVideoMode(e.target.value)}
+            onChange={(e) => { setVideoMode(e.target.value); setVideoModeTouched(true) }}
             disabled={disabled || loadingModes}
             className="
               w-full text-sm px-3 py-2 rounded-md

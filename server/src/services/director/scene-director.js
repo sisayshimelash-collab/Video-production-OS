@@ -58,16 +58,59 @@ function titleCase(s) {
   return s.replace(/\b([a-z])([a-z']*)/gi, (_, a, b) => a.toUpperCase() + b.toLowerCase());
 }
 
-/** The short phrase that headlines a fallback card. */
+// Words that describe the PICTURE we want ("abstract digital graphics"), not what the narration says.
+// They belong in a stock search, never on screen.
+const DESCRIPTOR = /^(abstract|background|backgrounds|concept|conceptual|stock|footage|cinematic|4k|hd|texture|generic|illustration|aesthetic|graphic|graphics|digital|symbol|symbols|icon|icons|glowing|futuristic|text|visual|visuals|imagery|animation|shot|nodes?)$/i;
+const FILLER = new Set(['the', 'a', 'an', 'of', 'to', 'in', 'on', 'at', 'for', 'from', 'with', 'and', 'or', 'but', 'is', 'are', 'was', 'were', 'be', 'it', 'its', 'this', 'that', 'these', 'those', 'we', 'our', 'us', 'you', 'your', 'they', 'their', 'i', 'my', 'me', 'he', 'she', 'his', 'her', 'as', 'by', 'not', 'will', 'can', 'has', 'have', 'had', 'do', 'does', 'just', 'only', 'more', 'than', 'who', 'what', 'how', 'why', 'when', 'where', 'there', 'here', 'every', 'each', 'into', 'about']);
+const stem = (w) => String(w).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/(ing|ed|es|s)$/, '');
+const plainWords = (t) => String(t || '').split(/\s+/).filter((w) => /[a-z0-9]/i.test(w));
+
+/**
+ * True when every meaningful word of `phrase` is something the narration actually says and none of them is a
+ * picture-description word. Only grounded phrases may become on-screen text.
+ */
+function isGrounded(phrase, text) {
+  const words = plainWords(phrase).filter((w) => !FILLER.has(w.toLowerCase().replace(/[^a-z0-9]/g, '')));
+  if (!words.length) return false;
+  if (words.some((w) => DESCRIPTOR.test(w.replace(/[^a-z0-9]/gi, '')))) return false;
+  const have = new Set(plainWords(text).map(stem));
+  return words.every((w) => have.has(stem(w)));
+}
+
+/** A short headline taken from the narration itself: a capitalised name mid-sentence, else its key words. */
+function narrationPhrase(scene) {
+  const text = String(scene.text || '').replace(/\s+/g, ' ').trim();
+  const tokens = text.split(' ');
+  let best = [];
+  let run = [];
+  tokens.forEach((tk, i) => {
+    const clean = tk.replace(/[^\p{L}\p{N}'-]/gu, '');
+    const startsSentence = i === 0 || /[.!?]["')\]]?$/.test(tokens[i - 1]);
+    if (/^[A-Z][a-z]/.test(clean) && !startsSentence && !FILLER.has(clean.toLowerCase())) run.push(clean);
+    else { if (run.length > best.length) best = run; run = []; }
+    if (/[,;:.!?]$/.test(tk)) { if (run.length > best.length) best = run; run = []; }
+  });
+  if (run.length > best.length) best = run;
+  if (best.length >= 2) return best.slice(0, 4).join(' ');
+  const pos = new Map(); plainWords(text).forEach((w, i) => { const k = stem(w); if (!pos.has(k)) pos.set(k, i); });
+  const kws = (Array.isArray(scene.keywords) ? scene.keywords : [])
+    .filter((k) => !FILLER.has(String(k).toLowerCase()) && !DESCRIPTOR.test(String(k)) && pos.has(stem(k)))
+    .sort((a, b) => pos.get(stem(a)) - pos.get(stem(b)))
+    .slice(0, 3);
+  if (kws.length >= 2) return titleCase(kws.join(' '));
+  return firstSentence(text, 48);
+}
+
+/** The short phrase that headlines a fallback card. Always words the narration actually uses. */
 function keyPhrase(scene) {
   const contract = scene.visualContract || {};
   if (contract.entityName) return String(contract.entityName).trim().slice(0, 60);
   const kw = contract.assetFallback?.searchKeywords || scene.searchKeywords || scene.visualPrompt;
   if (kw) {
-    const words = String(kw).split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).slice(0, 4);
-    if (words.length >= 2) return titleCase(words.join(' '));
+    const words = plainWords(kw).filter((w) => !DESCRIPTOR.test(w.replace(/[^a-z0-9]/gi, ''))).slice(0, 4);
+    if (words.length >= 2 && isGrounded(words.join(' '), scene.text)) return titleCase(words.join(' '));
   }
-  return firstSentence(scene.text, 48);
+  return narrationPhrase(scene);
 }
 
 function buildTextCardAsset(scene, reason = 'no_suitable_visual') {
@@ -193,6 +236,8 @@ module.exports = {
   PALETTES,
   PRESET_GENERICS,
   keyPhrase,
+  isGrounded,
+  narrationPhrase,
   firstSentence,
   paletteFor,
   buildTextCardAsset,

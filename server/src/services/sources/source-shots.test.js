@@ -21,6 +21,16 @@ function ctx(over = {}) {
   };
 }
 
+describe('namedPhrases: sentence openers are not names', () => {
+  it('ignores a capitalised word that only starts a sentence, and AI-powered', () => {
+    expect(namedPhrases('Imagine a student in a rural village. With AI-powered learning tools, that student can learn.')).toEqual([]);
+    expect(namedPhrases('Questions about privacy are rising.')).toEqual([]);
+  });
+  it('still finds real names, including single-word ones mid-sentence', () => {
+    expect(namedPhrases('Neil Armstrong walked on the Moon with Apollo 11.')).toEqual(expect.arrayContaining(['Neil Armstrong', 'Moon', 'Apollo 11']));
+  });
+});
+
 describe('namedPhrases', () => {
   it('finds proper-noun phrases and skips sentence starters', () => {
     expect(namedPhrases('Then Neil Armstrong walked on the Moon near Apollo 11 in July.')).toEqual(expect.arrayContaining(['Neil Armstrong', 'Moon', 'Apollo 11']));

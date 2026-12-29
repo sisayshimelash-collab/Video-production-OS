@@ -1,5 +1,5 @@
 'use strict';
-const { planExplainer, listItems } = require('./explainer-plan');
+const { planExplainer, listItems, explainCap } = require('./explainer-plan');
 
 describe('planExplainer', () => {
   it('many vs few becomes a people grid', () => {
@@ -59,5 +59,17 @@ describe('planExplainer', () => {
   });
   it('listItems trims, drops fillers and caps the list', () => {
     expect(listItems('are: speed, quality, price, trust and luck', 3)).toEqual(['Speed', 'Quality', 'Price']);
+  });
+});
+
+describe('explainCap', () => {
+  const sc = (secs) => [{ actualDuration: secs }];
+  it('grows with length for styles that allow 3+, never shrinks, and leaves tight styles alone', () => {
+    expect(explainCap(sc(29), { max: 3 })).toBe(3);
+    expect(explainCap(sc(124), { max: 3 })).toBe(7);
+    expect(explainCap(sc(124), { max: 8 })).toBe(8);
+    expect(explainCap(sc(300), { max: 2 })).toBe(2);
+    expect(explainCap(sc(300), { max: 1 })).toBe(1);
+    expect(explainCap(sc(30), null)).toBe(0);
   });
 });

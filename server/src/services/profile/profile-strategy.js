@@ -1,6 +1,6 @@
 'use strict';
 
-const { keyPhrase, firstSentence, paletteFor } = require('../director/scene-director');
+const { keyPhrase, isGrounded, firstSentence, paletteFor } = require('../director/scene-director');
 
 /**
  * Turns a script profile into decisions:
@@ -106,7 +106,8 @@ function planIntentCards(scenes, { maxShare = 0.2, minSpacing = 2, skip = new Se
       // only when nothing real was found to show (no detected entity)
       const hasEntity = scene.entityDetection && scene.entityDetection.entities && scene.entityDetection.entities.length;
       if (hasEntity) return;
-      const headline = scene.intentSubject || keyPhrase(scene);
+      // the model's "subject" is only trusted when it is made of the narration's own words (it can be a picture description)
+      const headline = scene.intentSubject && isGrounded(scene.intentSubject, scene.text) ? scene.intentSubject : keyPhrase(scene);
       if (headline) candidates.push({ sceneIndex: i, kind: 'concept', headline, rank: conf });
     }
   });

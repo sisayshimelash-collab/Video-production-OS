@@ -11,7 +11,7 @@ const { burnCaptions } = require("../captions/caption.service");
 const { renderTextCardClip } = require("./textcard.renderer");
 const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
 const { fxFilter } = require("../editing/shot-effects");
-const { lumaFix, measureLuma, gradable, addEndHold } = require("./grade");
+const { lumaFix, measureLuma, gradable, addEndHold, adaptiveDim } = require("./grade");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -1194,9 +1194,11 @@ async function overlayCard(segPath, cardPath, w, h, fps, log, opts = {}) {
   try {
     // the card may be longer than the picture (it carries a safety margin): the result must keep the PICTURE's length
     const baseDur = await getVideoDuration(segPath, log);
+    // footage that is already dark must not be dimmed to black behind the card
+    const useDim = adaptiveDim(dim, await measureLuma(segPath, Math.min(0.5, baseDur / 2)));
     await runFFmpeg([
       "-y", "-i", segPath, "-c:v", "libvpx-vp9", "-i", cardPath,
-      "-filter_complex", `[1:v]scale=${w}:${h},format=argb[c];[0:v]eq=brightness=-${dim}:saturation=0.85${blur ? `,gblur=sigma=${blur}` : ""}[d];[d][c]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
+      "-filter_complex", `[1:v]scale=${w}:${h},format=argb[c];[0:v]eq=brightness=-${useDim}:saturation=0.85${blur ? `,gblur=sigma=${blur}` : ""}[d];[d][c]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
       "-map", "[v]", "-an", "-t", String(baseDur), "-r", String(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", tmp,
     ], log);
     fs.renameSync(tmp, segPath);

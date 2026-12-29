@@ -39,6 +39,9 @@ function namedPhrases(text) {
     const words = phrase.split(/\s+/);
     while (words.length && NAME_STOP.has(words[0])) words.shift();
     phrase = words.join(' ');
+    // a lone capitalised word that merely OPENS a sentence ("Imagine", "Questions") is not a name, nor is "AI-powered"
+    const atSentenceStart = m.index === 0 || /[.!?]["')\]]?\s+$/.test(t.slice(0, m.index));
+    if (words.length === 1 && (atSentenceStart || /^[A-Z]{2,}-/.test(phrase))) continue;
     if (phrase.length > 2 && !NAME_STOP.has(phrase) && !out.includes(phrase)) out.push(phrase);
   }
   return out;

@@ -376,3 +376,15 @@ describe("enrichScenesWithGemini — failure fallback", () => {
     );
   });
 });
+
+describe('literalKeywords', () => {
+  const { literalKeywords } = require('./gemini.service');
+  it('drops generic backdrop words while real subject words remain', () => {
+    expect(literalKeywords('artificial intelligence data flow abstract graphics')).toBe('artificial intelligence data flow');
+    expect(literalKeywords('privacy padlock digital shield symbol')).toBe('privacy padlock digital shield');
+  });
+  it('leaves a query alone when it would be left with fewer than two words', () => {
+    expect(literalKeywords('abstract graphics')).toBe('abstract graphics');
+    expect(literalKeywords('city skyline')).toBe('city skyline');
+  });
+});

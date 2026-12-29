@@ -88,3 +88,17 @@ describe('planIntentCards', () => {
     expect(c.componentData.subline).toBe(''); // headline already says it
   });
 });
+
+describe('concept cards ignore an ungrounded model "subject"', () => {
+  const mk = (i, intentSubject) => ({ index: i, text: i === 2 ? 'Welcome to the age of Artificial Intelligence.' : `Scene number ${i} talks about something else entirely.`, intent: i === 2 ? 'concept' : 'object', intentConfidence: 0.9, intentSubject, keywords: ['welcome', 'artificial', 'intelligence'] });
+  it('uses the narration\'s words when the subject is a picture description', () => {
+    const scenes = [0, 1, 2, 3, 4].map((i) => mk(i, i === 2 ? 'artificial intelligence text and digital graphics' : undefined));
+    const plan = planIntentCards(scenes, { maxShare: 0.5 });
+    expect(plan).toHaveLength(1);
+    expect(plan[0].headline).toBe('Artificial Intelligence');
+  });
+  it('keeps a subject made of the narration\'s own words', () => {
+    const scenes = [0, 1, 2, 3, 4].map((i) => mk(i, i === 2 ? 'artificial intelligence' : undefined));
+    expect(planIntentCards(scenes, { maxShare: 0.5 })[0].headline).toBe('artificial intelligence');
+  });
+});

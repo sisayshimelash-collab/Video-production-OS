@@ -82,26 +82,49 @@ function getWordTimings(scene) {
 
 // ─── Chunking ─────────────────────────────────────────────────────────────────
 
+// Words a phrase should not END on ("from virtual | assistants", "this is the | power"): they lead into the next word.
+const WEAK_END = new Set(['a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'for', 'from', 'with', 'by', 'and', 'or', 'but', 'so', 'as', 'is', 'are', 'was', 'were', 'be', 'that', 'this', 'these', 'those', 'our', 'your', 'their', 'its', 'my', 'his', 'her', 'who', 'which', 'than', 'into', 'about', 'not', 'will', 'can', 'it', 'we', 'you', 'they', 'i']);
+// articles / prepositions are the worst place to cut: the very next word completes them
+const HARD_END = new Set(['a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'for', 'from', 'with', 'by', 'our', 'your', 'their', 'its', 'my', 'his', 'her']);
+const bare = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+const endsClause = (t) => /[,;:\u2014]["')\]]?$/.test(t);
+const endsSentence = (t) => /[.!?]["')\]]?$/.test(t);
+const textLen = (ws) => ws.reduce((n, w, i) => n + (i ? 1 : 0) + w.text.length, 0);
+
 /**
- * Groups words into on-screen phrases. Breaks at sentence ends, when the
- * character budget is exceeded, or at maxWords.
+ * Groups words into on-screen phrases. Sentences always break; inside a sentence the cut points are chosen
+ * to read naturally: after a comma, never ending on a lead-in word ("from / the / and"), no lone words,
+ * and as few phrases as the limits allow.
  */
 function chunkWords(words, { maxWords = 6, maxChars = 32 } = {}) {
-  const chunks = [];
+  const sentences = [];
   let cur = [];
-  let chars = 0;
-  const flush = () => {
-    if (cur.length) chunks.push(cur);
-    cur = [];
-    chars = 0;
-  };
-  for (const w of words) {
-    if (cur.length && (cur.length >= maxWords || chars + 1 + w.text.length > maxChars)) flush();
-    cur.push(w);
-    chars += (chars ? 1 : 0) + w.text.length;
-    if (/[.!?]["')\]]?$/.test(w.text)) flush();
+  for (const w of words) { cur.push(w); if (endsSentence(w.text)) { sentences.push(cur); cur = []; } }
+  if (cur.length) sentences.push(cur);
+
+  const chunks = [];
+  for (const sent of sentences) {
+    const n = sent.length;
+    const best = new Array(n + 1).fill(Infinity); // best[i]: cheapest way to chunk the first i words
+    const from = new Array(n + 1).fill(0);
+    best[0] = 0;
+    for (let i = 1; i <= n; i++) {
+      for (let len = 1; len <= maxWords && len <= i; len++) {
+        const part = sent.slice(i - len, i);
+        if (textLen(part) > maxChars && len > 1) break; // a single over-long word still has to go somewhere
+        const last = part[part.length - 1].text;
+        let cost = 1.2;                                              // each phrase costs a little: fewer is calmer
+        if (i < n && WEAK_END.has(bare(last)) && !endsClause(last)) cost += HARD_END.has(bare(last)) ? 16 : 9; // leaves a lead-in word hanging
+        if (len === 1 && n > 1) cost += 5;                           // lone words look jumpy
+        if (i < n && endsClause(last)) cost -= 1.5;                  // a comma is a natural place to cut
+        cost += 0.25 * (maxWords - len);                             // use the room we have
+        if (best[i - len] + cost < best[i]) { best[i] = best[i - len] + cost; from[i] = i - len; }
+      }
+    }
+    const parts = [];
+    for (let i = n; i > 0; i = from[i]) parts.unshift(sent.slice(from[i], i));
+    chunks.push(...parts);
   }
-  flush();
   return chunks;
 }
 

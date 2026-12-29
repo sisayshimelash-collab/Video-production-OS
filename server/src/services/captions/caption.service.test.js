@@ -189,3 +189,31 @@ describe('impact caption style', () => {
     expect(dialogs.length).toBeGreaterThanOrEqual(words.length);
   });
 });
+
+describe('chunkWords reads naturally', () => {
+  const phrases = (text, opts) => chunkWords(estimateWordTimings(text, 12), opts).map((c) => c.map((w) => w.text).join(' '));
+  const HANGING = /\b(the|a|an|of|to|in|on|at|for|from|with|by|and|or|our|your|their)$/i;
+  const texts = [
+    'From virtual assistants that understand our voices to intelligent systems that help doctors detect diseases, AI is becoming part of our everyday lives.',
+    'This is the power of artificial intelligence: making powerful technology accessible to more people.',
+    'The future will not simply belong to those who use AI. It will belong to those who understand how to use it wisely.',
+  ];
+  it.each([[3, 22], [3, 15]])('no phrase ends on a lead-in word (maxWords %i, maxChars %i)', (maxWords, maxChars) => {
+    for (const t of texts) {
+      for (const p of phrases(t, { maxWords, maxChars })) expect(p).not.toMatch(HANGING);
+    }
+  });
+  it('keeps every word, in order, within the limits, and breaks at sentence ends', () => {
+    for (const t of texts) {
+      const words = estimateWordTimings(t, 12);
+      const chunks = chunkWords(words, { maxWords: 3, maxChars: 22 });
+      expect(chunks.flat().map((w) => w.text)).toEqual(words.map((w) => w.text));
+      chunks.forEach((c) => { expect(c.length).toBeLessThanOrEqual(3); expect(c.map((w) => w.text).join(' ').length).toBeLessThanOrEqual(22); });
+      chunks.slice(0, -1).forEach((c, i) => { if (/[.!?]$/.test(c[c.length - 1].text)) expect(chunks[i + 1][0]).not.toBe(c[0]); });
+      chunks.forEach((c) => c.slice(0, -1).forEach((w) => expect(w.text).not.toMatch(/[.!?]$/))); // a sentence end is always a phrase end
+    }
+  });
+  it('prefers to cut after a comma', () => {
+    expect(phrases('Privacy, misinformation, and job losses matter.', { maxWords: 3, maxChars: 40 })[0]).toBe('Privacy, misinformation,');
+  });
+});

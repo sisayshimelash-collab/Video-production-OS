@@ -87,7 +87,8 @@ describe('scene director through fetchAllSceneAssets', () => {
       expect(s.assets[0].primitive).not.toBe('black_screen');
       expect(s.visualQA.status).toBe('fallback_card');
     }
-    expect(out[1].assets[0].componentData.headline).toBe('Stock Market Crash');
+    // the headline is the narration's own words, never the stock-search description ("stock market crash" is not said)
+    expect(out[1].assets[0].componentData.headline).toBe('Markets fell sharply on Monday.');
     expect(out.directorSummary).toMatchObject({ total: 2, fallbackCards: 2, fallbackShare: 1 });
   });
 

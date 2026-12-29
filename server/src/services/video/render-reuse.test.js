@@ -11,6 +11,8 @@ process.env.VPOS_ENABLE_CAPTIONS = 'false';
 
 const config = require('../../config');
 const { renderVideo } = require('./video.service');
+// these tests assert picture length == narration length; the ending hold (VPOS_END_HOLD) is covered in grade.test.js
+require('../../config').features.endHold = 0;
 
 const log = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;

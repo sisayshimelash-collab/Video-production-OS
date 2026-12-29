@@ -111,4 +111,15 @@ function planExplainer(text, opts = {}) {
   return whyList(t) || steps(t) || peopleGrid(t) || compare(t) || search(t) || null;
 }
 
-module.exports = { planExplainer, listItems };
+/**
+ * How many explainer cards a video may carry: the style's cap, growing with length for styles that allow 3+
+ * (about one card per 18s), so a 2-minute video is not stuck with the 3 cards a 30s short gets.
+ */
+function explainCap(scenes, ex) {
+  if (!ex) return 0;
+  if (ex.max < 3) return ex.max;
+  const total = (scenes || []).reduce((n, sc) => n + (Number(sc && sc.actualDuration) || 0), 0);
+  return Math.max(ex.max, Math.ceil(total / 18));
+}
+
+module.exports = { planExplainer, listItems, explainCap };

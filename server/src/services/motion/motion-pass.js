@@ -13,7 +13,7 @@
 const path = require('path');
 const { hashS, LIST_OPENER } = require('../editing/edit-style');
 const { extractStatToken } = require('../profile/profile-strategy');
-const { planExplainer } = require('./explainer-plan');
+const { planExplainer, explainCap } = require('./explainer-plan');
 
 const LOCKED_SOURCES = new Set(['ai_generated', 'user_swap', 'custom_upload', 'wikipedia_source', 'web_source', 'motion_3d']);
 const MIN_UNIT = 1.4;
@@ -74,11 +74,16 @@ function planMotion(scenes, style, max = 10) {
   const jobs = [];
   const ex = style && style.explain;
   let explained = 0;
+  const cap = explainCap(scenes, ex);
+  const lastScene = scenes[scenes.length - 1];
+  const reserveCloser = !!(ex && lastScene && (lastScene.actualDuration || 0) >= ex.minSeconds && (planExplainer(lastScene.text, { last: true }) || {}).template === 'closer');
   scenes.forEach((scene, si) => {
     const idx = scene.index ?? si;
     // EXPLAINER card: the narration is acted out by an animated card over a calm, dimmed stock background
-    if (ex && explained < ex.max && (scene.actualDuration || 0) >= ex.minSeconds) {
-      const plan = planExplainer(scene.text, { last: si === scenes.length - 1 });
+    // the closing card is reserved a slot, so earlier scenes cannot use up the cap before the last one is reached
+    const isLast = si === scenes.length - 1;
+    if (ex && explained < cap - (!isLast && reserveCloser ? 1 : 0) && (scene.actualDuration || 0) >= ex.minSeconds) {
+      const plan = planExplainer(scene.text, { last: isLast }) || (scene.cardSpec ? { template: 'viz', data: scene.cardSpec } : null);
       const base = plan ? sceneBase(scene) : null;
       if (plan && base.ok) {
         jobs.push({ si, shot: null, scope: 'scene', template: plan.template, prio: -1, overlay: base.overlay, dim: ex.dim, blur: ex.blur, duration: scene.actualDuration, data: plan.data, key: `s${idx}_x` });

@@ -16,7 +16,7 @@
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const EXPLAINER = ['search_type', 'people_grid', 'checklist', 'compare_strike', 'steps', 'closer'];
+const EXPLAINER = ['search_type', 'people_grid', 'checklist', 'compare_strike', 'steps', 'closer', 'viz'];
 
 const JS_HELPERS = `
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
@@ -243,6 +243,7 @@ function buildExplainerHtml(template, data, w, h) {
     case 'compare_strike': return compareStrike(d, w, h);
     case 'steps': return steps(d, w, h);
     case 'closer': return closer(d, w, h);
+    case 'viz': return require('./viz-templates').buildViz(d, w, h, { shell, esc });
     default: throw new Error(`Unknown explainer template: ${template}`);
   }
 }

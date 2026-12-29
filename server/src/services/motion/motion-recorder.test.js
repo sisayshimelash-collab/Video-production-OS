@@ -53,6 +53,26 @@ describeIf('recordMotionClip (real browser)', () => {
     expect(fs.statSync(out).size).toBeLessThan(2 * 1024 * 1024);
   }, 120000);
 
+  it.each([
+    ['big_number', { kind: 'big_number', value: '$1,250', label: 'lost in a day' }],
+    ['bars', { kind: 'bars', title: 'Revenue', items: [{ label: 'Q1', value: 3 }, { label: 'Q2', value: 5 }, { label: 'Q3', value: 9, text: '$9M' }] }],
+    ['line', { kind: 'line', title: 'Growth', points: [2, 3, 5, 4, 9], from: '2019', to: '2024' }],
+    ['ring', { kind: 'ring', percent: 8, label: 'reach profit' }],
+    ['timeline', { kind: 'timeline', events: [{ when: '1912', label: 'Sets sail' }, { when: '1985', label: 'Wreck found' }] }],
+    ['before_after', { kind: 'before_after', before: 'Slow and manual', after: 'Fast and automatic' }],
+    ['icon_row', { kind: 'icon_row', items: ['Money', 'Time', 'People', 'Ideas'] }],
+    ['flow', { kind: 'flow', steps: ['Plan', 'Build', 'Ship'] }],
+  ])('AI data card %s records transparent, with content in it', (kind, data) => {
+    const out = path.join(dir, `viz_${kind}.webm`);
+    const r = run({ template: 'viz', overlay: true, data, duration: 3, width: 360, height: 640, fps: 10, outPath: out });
+    expect(r.ok).toBe(true);
+    const buf = execFileSync('ffmpeg', ['-loglevel', 'error', '-ss', '2.8', '-c:v', 'libvpx-vp9', '-i', out, '-frames:v', '1', '-vf', 'format=rgba', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { maxBuffer: 50e6 });
+    let opaque = 0; let top = 0; const w = 360;
+    for (let k = 3, px = 0; k < buf.length; k += 4, px++) if (buf[k] > 40) { opaque += 1; if (Math.floor(px / w) > 640 * 0.62) top += 1; }
+    expect(opaque).toBeGreaterThan(500);
+    expect(top).toBe(0);                                   // nothing in the caption zone
+  }, 120000);
+
   it.each(['search_type', 'people_grid', 'checklist', 'compare_strike', 'steps', 'closer'])('explainer card %s records transparent, portrait, with content in it', (tpl) => {
     const data = {
       search_type: { query: 'Online business' }, people_grid: { many: 'Many start', few: 'A few win', keep: 3 },

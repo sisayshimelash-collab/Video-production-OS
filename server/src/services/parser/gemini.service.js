@@ -531,7 +531,7 @@ function validateContract(raw, scene) {
   const searchKeywords =
     typeof raw?.assetFallback?.searchKeywords === "string" &&
     raw.assetFallback.searchKeywords.trim().length > 2
-      ? raw.assetFallback.searchKeywords.trim().toLowerCase().slice(0, 200)
+      ? literalKeywords(raw.assetFallback.searchKeywords.trim().toLowerCase().slice(0, 200))
       : scene.visualPrompt; // fall back to locally-generated prompt
 
   // NEW: Extract entity information for Wikimedia routing
@@ -551,6 +551,17 @@ function validateContract(raw, scene) {
     entityReference,  // NEW: Pass through to scene
     entityName,       // NEW: Pass through to scene
   };
+}
+
+/**
+ * Words like "abstract" / "graphics" / "symbols" make stock search return the same generic backdrops for every
+ * scene. Drop them while at least two real subject words remain, so the query names what the scene is about.
+ */
+const GENERIC_SEARCH_WORDS = /^(abstract|graphic|graphics|symbol|symbols|icon|icons|concept|conceptual|illustration|texture|backdrop)$/;
+function literalKeywords(query) {
+  const words = String(query || "").split(/\s+/).filter(Boolean);
+  const kept = words.filter((w) => !GENERIC_SEARCH_WORDS.test(w));
+  return kept.length >= 2 ? kept.join(" ") : words.join(" ");
 }
 
 // ─── Default contract (local fallback) ───────────────────────────────────────
@@ -1295,4 +1306,5 @@ module.exports = {
   enrichScenesWithGeminiTwoPass, // NEW: Two-pass keyword generation
   parseGeminiResponse,
   validateContract,
+  literalKeywords,
 };

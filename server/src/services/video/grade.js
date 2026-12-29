@@ -21,6 +21,17 @@ function lumaFix(luma, target = TARGET_LUMA) {
   return Math.abs(c) < MIN_FIX ? 0 : Math.round(c * 1000) / 1000;
 }
 
+/**
+ * How much to darken a picture before a card goes over it. Bright footage needs the full dim so the card
+ * reads; footage that is already dark would turn black, so it gets less (none below luma ~25).
+ */
+function adaptiveDim(dim, luma) {
+  if (!Number.isFinite(dim) || dim <= 0) return 0;
+  if (!Number.isFinite(luma) || luma >= 100) return dim;
+  const k = Math.max(0, (luma - 25) / 75);
+  return Math.round(dim * k * 1000) / 1000;
+}
+
 /** Average luma of the frame at `at` seconds (1x1 area-scaled gray byte). null when it cannot be read. */
 function measureLuma(file, at = 0.3) {
   return new Promise((resolve) => {
@@ -62,4 +73,4 @@ async function addEndHold(videoPath, seconds, log, { preset = 'veryfast', crf = 
   }
 }
 
-module.exports = { lumaFix, measureLuma, gradable, addEndHold, TARGET_LUMA };
+module.exports = { adaptiveDim, lumaFix, measureLuma, gradable, addEndHold, TARGET_LUMA };

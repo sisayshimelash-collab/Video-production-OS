@@ -100,3 +100,24 @@ describe('reviewScenes', () => {
     expect(out[0].visualQA.status).toBe('unscored');
   });
 });
+
+describe('on-screen headlines come from the narration, never from a picture description', () => {
+  const { keyPhrase, isGrounded, narrationPhrase } = require('./scene-director');
+  const scene = {
+    text: 'Welcome to the age of Artificial Intelligence.', keywords: ['welcome', 'artificial', 'intelligence'],
+    visualContract: { assetFallback: { searchKeywords: 'artificial intelligence data flow abstract graphics' } },
+  };
+  it('a stock-search description is not grounded; the narration\'s own words are', () => {
+    expect(isGrounded('artificial intelligence text and digital graphics', scene.text)).toBe(false);
+    expect(isGrounded('Artificial Intelligence', scene.text)).toBe(true);
+    expect(isGrounded('privacy shield symbol', 'Questions about privacy are rising.')).toBe(false);
+  });
+  it('keyPhrase falls back to a capitalised name in the narration', () => {
+    expect(narrationPhrase(scene)).toBe('Artificial Intelligence');
+    expect(keyPhrase(scene)).toBe('Artificial Intelligence');
+  });
+  it('never puts descriptor words on a card even when the keywords are all the scene has', () => {
+    const s = { text: 'Questions about privacy and misinformation are growing.', keywords: ['questions', 'privacy', 'misinformation'], searchKeywords: 'privacy padlock digital shield symbol' };
+    expect(keyPhrase(s)).not.toMatch(/symbol|digital|graphics|abstract|padlock/i);
+  });
+});

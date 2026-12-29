@@ -205,6 +205,34 @@ function splitBySentenceGroups(script, sentencesPerScene = 3) {
   return chunks.length > 0 ? chunks : [script];
 }
 
+/** Bold / italic / code / blockquote marks are formatting, not narration. */
+function stripMarkdownMarks(text) {
+  return String(text).replace(/(\*\*|__|`)/g, '').replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$|[.,!?;:])/g, '$1').replace(/^\s{0,3}>\s?/gm, '');
+}
+
+const SHORT_BLOCK_WORDS = 6; // a paragraph this short is a beat, not a scene: ~2s of narration cannot carry its own visual
+const LIST_OPENER_RE = /^\s*(?:number\s+\w+|#\s?\d+|\d{1,2}[.):]\s|(?:first|second|third|fourth|fifth|next|finally|lastly)\b)/i;
+
+/**
+ * Folds very short paragraphs into the paragraph before them ("And the most exciting part?" + "We are only
+ * getting started.") so the video does not flash a new visual every 1.5 seconds. List openers stay separate.
+ */
+function mergeShortBlocks(blocks) {
+  const wc = (t) => t.trim().split(/\s+/).length;
+  const isShort = (t) => wc(t) < SHORT_BLOCK_WORDS && !LIST_OPENER_RE.test(t);
+  const out = []; // { text, merged }
+  blocks.forEach((block, i) => {
+    const prev = out[out.length - 1];
+    if (isShort(block) && prev && !prev.merged && wc(prev.text) + wc(block) <= MAX_SCENE_WORDS) {
+      // two short beats pair up with each other; a lone short beat joins the paragraph before it
+      const pairsWithNext = !isShort(prev.text) && blocks[i + 1] !== undefined && isShort(blocks[i + 1]);
+      if (!pairsWithNext) { prev.text = `${prev.text.trim()} ${block.trim()}`; prev.merged = true; return; }
+    }
+    out.push({ text: block, merged: false });
+  });
+  return out.map((x) => x.text);
+}
+
 /**
  * Converts a raw text block array into Scene objects.
  * Handles long blocks by splitting them further.
@@ -275,10 +303,20 @@ function parseScript(script) {
     throw new ParseError('Script must be a non-empty string');
   }
 
-  const trimmed = script.trim();
+  let trimmed = script.trim();
   if (trimmed.length < 10) {
     throw new ParseError('Script is too short to parse (minimum 10 characters)');
   }
+
+  // A markdown heading on the first line ("# My Title") is the video's TITLE, not narration: it must not
+  // become a spoken, captioned scene. Other markdown marks are formatting, not words.
+  let headingTitle = null;
+  const heading = trimmed.match(/^\s{0,3}#{1,6}[ \t]+([^\n]+)\n+/);
+  if (heading && trimmed.slice(heading[0].length).trim().length >= 10) {
+    headingTitle = heading[1].replace(/[*_`]+/g, '').trim();
+    trimmed = trimmed.slice(heading[0].length).trim();
+  }
+  trimmed = stripMarkdownMarks(trimmed);
 
   // Detect split strategy
   let rawBlocks;
@@ -293,14 +331,14 @@ function parseScript(script) {
     throw new ParseError('Could not extract any scenes from the provided script');
   }
 
-  const scenes = buildScenes(rawBlocks);
+  const scenes = buildScenes(mergeShortBlocks(rawBlocks));
 
   if (scenes.length === 0) {
     throw new ParseError('Script produced no valid scenes after parsing');
   }
 
   const totalDurationHint = scenes.reduce((sum, s) => sum + s.durationHint, 0);
-  const title = inferTitle(trimmed);
+  const title = headingTitle ? headingTitle.slice(0, 80) : inferTitle(trimmed);
 
   return {
     title,
@@ -316,4 +354,6 @@ module.exports = {
   estimateDuration,
   splitLongText,
   inferTitle,
+  mergeShortBlocks,
+  stripMarkdownMarks,
 };

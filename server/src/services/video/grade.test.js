@@ -58,3 +58,15 @@ describeIf('real ffmpeg', () => {
     expect(await addEndHold(f, 0, log)).toBe(false);
   }, 60000);
 });
+
+describe('adaptiveDim', () => {
+  const { adaptiveDim } = require('./grade');
+  it('keeps the full dim on bright footage and fades it out on dark footage', () => {
+    expect(adaptiveDim(0.45, 140)).toBe(0.45);
+    expect(adaptiveDim(0.45, 62)).toBeGreaterThan(0.1);
+    expect(adaptiveDim(0.45, 62)).toBeLessThan(0.3);
+    expect(adaptiveDim(0.45, 20)).toBe(0);
+    expect(adaptiveDim(0.45, null)).toBe(0.45);
+    expect(adaptiveDim(0, 10)).toBe(0);
+  });
+});
