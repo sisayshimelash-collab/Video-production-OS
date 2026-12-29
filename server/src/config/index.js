@@ -59,6 +59,19 @@ if (ttsProvider === "fish-audio" && !process.env.FISH_API_KEY) {
   );
 }
 
+// JWT secret: a known placeholder lets anyone forge tokens. Production refuses to start with one.
+const DEFAULT_JWT_SECRET = "your-secret-key-change-in-production";
+const jwtSecret = optionalEnv("JWT_SECRET", DEFAULT_JWT_SECRET);
+const jwtSecretWeak = jwtSecret === DEFAULT_JWT_SECRET || jwtSecret.length < 32 || /change[-_ ]?(this|me|in[-_ ]production)/i.test(jwtSecret);
+if (jwtSecretWeak) {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET is missing or is a placeholder/too short (need 32+ random characters). Refusing to start in production.");
+  }
+  if (process.env.NODE_ENV !== "test") {
+    console.warn("[config] JWT_SECRET is a placeholder or shorter than 32 characters. Fine for local use; production will refuse to start.");
+  }
+}
+
 const storagePath = optionalEnv("VPOS_STORAGE_PATH", "./storage");
 
 const config = {
@@ -151,7 +164,7 @@ const config = {
 
   // JWT configuration
   jwt: {
-    secret: optionalEnv("JWT_SECRET", "your-secret-key-change-in-production"),
+    secret: jwtSecret,
     expiresIn: optionalEnv("JWT_EXPIRES_IN", "7d"), // Changed from 15m to 7d for persistent login
     refreshExpiresIn: optionalEnv("JWT_REFRESH_EXPIRES_IN", "30d"), // Extended to 30 days
   },

@@ -4,6 +4,7 @@
  * Handles user registration, login, and JWT token management
  */
 
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const mysql = require('mysql2/promise');
 const { hashPassword, verifyPassword } = require('./password.service');
@@ -13,6 +14,18 @@ const config = require('../../config');
 const JWT_SECRET = config.jwt.secret;
 const JWT_EXPIRES_IN = config.jwt.expiresIn;
 const JWT_REFRESH_EXPIRES_IN = config.jwt.refreshExpiresIn;
+
+/** Refresh tokens are stored as a SHA-256 digest, so a database leak does not hand out working sessions. */
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+/** When a refresh token stops being valid: the token's own `exp`, so the database row and the JWT always agree. */
+function refreshExpiry(token) {
+  const decoded = jwt.decode(token);
+  if (decoded && Number.isFinite(decoded.exp)) return new Date(decoded.exp * 1000);
+  return new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+}
 
 /**
  * Get database connection
@@ -207,12 +220,13 @@ async function refreshAccessToken(refreshToken) {
   try {
     // Verify refresh token
     const decoded = jwt.verify(refreshToken, JWT_SECRET);
+    if (decoded.type !== 'refresh') throw new Error('Invalid or expired refresh token');
 
     // Check if token exists in database and is not expired
     const [sessions] = await connection.execute(
       `SELECT user_id FROM user_sessions 
-       WHERE refresh_token = ? AND expires_at > CURRENT_TIMESTAMP`,
-      [refreshToken]
+       WHERE refresh_token = ? AND user_id = ? AND expires_at > CURRENT_TIMESTAMP`,
+      [hashToken(refreshToken), decoded.userId]
     );
 
     if (sessions.length === 0) {
@@ -240,7 +254,7 @@ async function refreshAccessToken(refreshToken) {
     // Delete old refresh token
     await connection.execute(
       'DELETE FROM user_sessions WHERE refresh_token = ?',
-      [refreshToken]
+      [hashToken(refreshToken)]
     );
 
     // Store new refresh token
@@ -271,7 +285,7 @@ async function logout(refreshToken) {
   try {
     await connection.execute(
       'DELETE FROM user_sessions WHERE refresh_token = ?',
-      [refreshToken]
+      [hashToken(refreshToken)]
     );
   } finally {
     await connection.end();
@@ -341,6 +355,7 @@ function generateRefreshToken(user) {
   const payload = {
     userId: user.id,
     type: 'refresh',
+    jti: crypto.randomUUID(), // unique per token: two tokens minted in the same second must not be identical
   };
 
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_REFRESH_EXPIRES_IN });
@@ -354,14 +369,11 @@ function generateRefreshToken(user) {
  * @param {string} refreshToken - Refresh token
  */
 async function storeRefreshToken(connection, userId, refreshToken, ipAddress = null, userAgent = null) {
-  // Calculate expiration date (7 days from now)
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 7);
-
+  // The session expires exactly when the token does (JWT_REFRESH_EXPIRES_IN); only a digest is stored.
   await connection.execute(
     `INSERT INTO user_sessions (user_id, refresh_token, ip_address, user_agent, expires_at)
      VALUES (?, ?, ?, ?, ?)`,
-    [userId, refreshToken, ipAddress, userAgent, expiresAt]
+    [userId, hashToken(refreshToken), ipAddress, userAgent, refreshExpiry(refreshToken)]
   );
 }
 
@@ -386,4 +398,6 @@ module.exports = {
   logout,
   getUserById,
   verifyToken,
+  hashToken,
+  refreshExpiry,
 };
