@@ -1,3 +1,6 @@
+> **Dated snapshot (2026-09-28).** Written before the multi-user work and many pipeline changes. Treat each finding as
+> *to re-check* (the ones re-checked on 2026-12-29 are listed in STATUS.md item 10), not as current fact. Current status: [STATUS.md](STATUS.md).
+
 # Visay AI Video Generation Platform — Deployment Audit
 
 **Date:** 2026-09-28  
