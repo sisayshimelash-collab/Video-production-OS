@@ -43,8 +43,8 @@ app.use('/api/niches', (req, res, next) => {
   next();
 });
 
-// Serve static files from storage directory (for music preview, exports, etc.)
-app.use('/api/storage', express.static(path.join(__dirname, '../storage')));
+// Generated files: authenticated, ownership-checked, or a short-lived signed link (see storage.routes.js)
+app.use('/api/storage', require('./api/routes/storage.routes'));
 
 // Log every request
 app.use(requestLogger);
