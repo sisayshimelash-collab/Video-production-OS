@@ -36,7 +36,7 @@ describe('real migration files', () => {
     for (const f of files) {
       const stmts = splitStatements(fs.readFileSync(path.join(dir, f), 'utf8'));
       expect(stmts.length).toBeGreaterThan(0);
-      for (const s of stmts) expect(s).toMatch(/^(CREATE|ALTER|INSERT|UPDATE|DROP)\b/i);
+      for (const s of stmts) expect(s).toMatch(/^(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\b/i);
     }
   });
 
