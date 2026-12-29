@@ -54,3 +54,29 @@ describe('fxFilter / clampTransition', () => {
     expect(clampTransition({ name: 'zoomin', dur: 0.3 }, 0.25, 2).kind).toBe('cut');
   });
 });
+
+
+describe('camera moves on one-picture scenes', () => {
+  const { STYLES } = require('./edit-style');
+  const video = { type: 'video', source: 'pexels', localPath: '/x.mp4' };
+  const mk = (n, asset) => Array.from({ length: n }, (_, i) => ({ index: i, text: `scene ${i}`, actualDuration: 3, assets: [asset] }));
+
+  it('plans a scene-level move for stock video, never for stills or locked sources', () => {
+    const scenes = mk(40, video);
+    const stills = mk(40, { type: 'image', source: 'pexels' });
+    const locked = mk(40, { type: 'video', source: 'web_source' });
+    planShotEffects(scenes, STYLES.cinematic); planShotEffects(stills, STYLES.cinematic); planShotEffects(locked, STYLES.cinematic);
+    expect(scenes.filter((s) => s.cam).length).toBeGreaterThan(5);
+    expect(stills.some((s) => s.cam)).toBe(false);
+    expect(locked.some((s) => s.cam)).toBe(false);
+    for (const s of scenes.filter((x) => x.cam)) expect(['push', 'pull', 'pan_l', 'pan_r', 'tilt_up', 'tilt_down', 'roll']).toContain(s.cam.cam);
+  });
+  it('skips scenes that are too short and clears an old plan on re-plan', () => {
+    const scenes = mk(10, video).map((s) => ({ ...s, actualDuration: 0.8 }));
+    planShotEffects(scenes, STYLES.cinematic);
+    expect(scenes.some((s) => s.cam)).toBe(false);
+    const again = mk(1, video); again[0].cam = { cam: 'push' }; again[0].actualDuration = 0.5;
+    planShotEffects(again, STYLES.cinematic);
+    expect(again[0].cam).toBeUndefined();
+  });
+});

@@ -15,6 +15,20 @@ describe('resolveStyle', () => {
     expect(resolveStyle(null, {}, { form: 'explainer' }).id).toBe('explainer');
     expect(resolveStyle('kinetic', {}, { form: 'how_to' }).id).toBe('kinetic'); // explicit choice still wins
   });
+  it('every style can be reached automatically (no dead rule)', () => {
+    const reach = {
+      documentary: resolveStyle(null, { presetId: 'finance' }, { form: 'news', pace: 'medium' }),
+      kinetic: resolveStyle(null, { presetId: 'motivation' }),
+      cinematic: resolveStyle(null, { presetId: 'history', pace: 'slow' }),
+      explainer: resolveStyle(null, {}, { form: 'how_to' }),
+      calm: resolveStyle(null, { presetId: 'health', pace: 'slow' }),
+    };
+    for (const [id, got] of Object.entries(reach)) expect(got.id).toBe(id);
+    // and Cinematic from a slow story form, from the profile alone
+    expect(resolveStyle(null, {}, { form: 'story', pace: 'slow' }).id).toBe('cinematic');
+    // a slow script that is not story-like stays Calm
+    expect(resolveStyle(null, { presetId: 'general', pace: 'slow' }).id).toBe('calm');
+  });
   it('every style is complete', () => {
     for (const s of Object.values(STYLES)) {
       expect(s.shotScale).toBeGreaterThan(0);

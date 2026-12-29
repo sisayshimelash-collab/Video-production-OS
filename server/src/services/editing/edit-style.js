@@ -84,7 +84,12 @@ function resolveStyle(explicit, brief = null, profile = null) {
   const pace = String((profile && profile.pace) || (brief && brief.pace) || '').toLowerCase();
   const form = String((profile && profile.form) || (brief && brief.contentForm) || '').toLowerCase();
   const preset = String((brief && brief.presetId) || '').toLowerCase();
-  if (pace === 'slow' || pace === 'calm') return STYLES.calm;
+  if (pace === 'slow' || pace === 'calm') {
+    // slow storytelling (a story form, or a history / true-crime / science brief) is what Cinematic is for;
+    // other slow scripts (sleep, relaxation, health) stay Calm
+    const storyLike = form === 'story' || ['history', 'true_crime', 'science'].includes(preset);
+    return storyLike ? STYLES.cinematic : STYLES.calm;
+  }
   // how-tos and explainers are best acted out by animated cards
   if (form === 'how_to' || form === 'explainer') return STYLES.explainer;
   if (form === 'motivational' || form === 'opinion' || preset === 'motivation' || pace === 'fast') return STYLES.kinetic;

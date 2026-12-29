@@ -72,7 +72,19 @@ function planShotEffects(scenes, style) {
     scene.sfxStyle = style.sfx || null; // sound design reads this at render time
     if (style.captions && !scene.captionStyleLocked) scene.captionStyle = style.captions;
     const shots = scene.shots;
-    if (!Array.isArray(shots) || shots.length < 2) return;
+    if (!Array.isArray(shots) || shots.length < 2) {
+      // one picture for the whole scene: it can still get a camera move, applied to the finished scene clip
+      delete scene.cam;
+      const cam = style.fx && style.fx.cam;
+      const a0 = (shots && shots[0] && shots[0].assets && shots[0].assets[0]) || (scene.assets && scene.assets[0]);
+      const dur = Number(scene.actualDuration) || Number(shots && shots[0] && shots[0].duration) || 0;
+      if (cam && cam.share > 0 && require('../../config').features?.camMoves !== false && a0 && a0.type === 'video' && gradable(a0) && dur >= 1.2
+        && hashS(seed, 'cm1', scene.index ?? si) < Math.min(1, cam.share * 0.8)) {
+        scene.cam = { cam: pickFrom(CAM_MOVES, hashS(seed, 'cn1', scene.index ?? si)), camAmp: cam.amp, camDur: Math.round(dur * 100) / 100 };
+        summary.cam += 1;
+      }
+      return;
+    }
     const energy = scene.energy || 'normal';
     shots.forEach((shot, k) => {
       const hook = si === 0 && k < 4;

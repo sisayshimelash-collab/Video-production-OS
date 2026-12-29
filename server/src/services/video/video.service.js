@@ -1306,6 +1306,12 @@ async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, 
 /** Renders one scene's silent clip; an explainer card (scene.sceneOverlay) is laid over the finished background. */
 async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
   await renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+  // camera move for a one-picture scene (multi-shot scenes get theirs per shot, inside the join)
+  if (scene.cam && !(scene.shots && scene.shots.length > 1)) {
+    const { camFilter } = require("../editing/shot-effects");
+    const chain = [...camFilter(scene.cam, outputWidth, outputHeight), "setsar=1"].join(",");
+    await applyLook(clipPath, chain, log, { duration: scene.actualDuration });
+  }
   // colour look: stock footage only, applied before any card so cards keep their own colours
   if (scene.look && (scene.shots || [scene]).some((x) => (x.assets || []).some(gradable))) {
     await applyLook(clipPath, lookFilter(scene.look, outputWidth, outputHeight), log);
