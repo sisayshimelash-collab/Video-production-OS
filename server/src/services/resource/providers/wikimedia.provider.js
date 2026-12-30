@@ -36,7 +36,9 @@ const TIMEOUT_MS = 60000; // 60-second timeout for very slow connections
 const REQUEST_DELAY_MS = 500; // 500ms between requests to avoid rate limiting (429 errors)
 
 // User-Agent header required by Wikimedia Commons to avoid 403 Forbidden on API calls and image downloads
-const WIKIMEDIA_USER_AGENT = 'VideoProductionOS/1.0 (sisayshimelash@gmail.com) axios';
+// Contact details are NOT hardcoded: set VPOS_WIKIMEDIA_USER_AGENT yourself if you want to include one
+// (e.g. "MyTool/1.0 (https://example.org/contact)"). The default is generic.
+const WIKIMEDIA_USER_AGENT = require('../../../config').wikimedia.userAgent;
 
 // Title patterns that suggest non-photographic content
 const EXCLUDE_PATTERNS = [

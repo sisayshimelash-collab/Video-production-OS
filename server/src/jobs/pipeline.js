@@ -1,5 +1,7 @@
 "use strict";
 
+const path = require("path");
+const fs = require("fs");
 const logger = require("../lib/logger");
 const config = require("../config");
 const jobManager = require("./job.manager");
@@ -19,6 +21,15 @@ const { selectMusicForJob } = require("../services/music/music-selector.service"
 const { assignVoicesToScenes } = require("../services/voice/voice-assignment.service");
 const voicePoolModel = require("../models/voice-pool.model");
 const aiGeneration = require("../services/image-gen/ai-generation.service"); // NEW: AI image generation
+const { paceToShotSeconds } = require("../services/shots/shot-planner");
+const { generateCreativeBrief } = require("../services/brief/creative-brief.service");
+const { defaultFishVoice } = require("../services/voice/voice-catalog");
+const { buildCredits } = require("../services/quotes/credits");
+const { generateMetadata } = require("../services/metadata/metadata.service");
+const { resolveStyle } = require("../services/editing/edit-style");
+const { generateScriptProfile } = require("../services/profile/script-profile.service");
+const { buildGuidance, applyProfileToBrief } = require("../services/profile/profile-strategy");
+const { generateThumbnail } = require("../services/thumbnail/thumbnail.service");
 
 /**
  * Pipeline Orchestrator — AUDIO-FIRST ARCHITECTURE
@@ -52,7 +63,190 @@ async function runPipeline(jobId) {
   const log = logger.child({ jobId });
   
   // Get job to access video mode configuration
-  const initialJob = jobManager.getJob(jobId);
+  let initialJob = jobManager.getJob(jobId);
+  
+  // ═══════════════════════════════════════════════════════════════
+  // CUSTOM SCENES MODE - Simplified Pipeline
+  // ═══════════════════════════════════════════════════════════════
+  if (initialJob.customScenes === true) {
+    log.info({ 
+      sceneCount: initialJob.scenes.length,
+      customScenes: true 
+    }, "Custom scenes pipeline started");
+    
+    // Skip: PARSING, KEYWORD_REVIEW, FETCHING_ASSETS
+    // Run: GENERATING_VOICE → RENDERING → COMPLETE
+    
+    try {
+      // --- Stage 1: TTS Generation ---
+      jobManager.transitionJob(jobId, "GENERATING_VOICE", {
+        progress: { 
+          stage: "generating_voice", 
+          percent: 0, 
+          message: "Generating narration for custom scenes..." 
+        }
+      });
+      
+      const job = jobManager.getJob(jobId);
+      const modeConfig = getModeConfig('documentary'); // Use default mode config
+      
+      const scenesWithAudio = await generateAllSceneAudio(
+        job.scenes,
+        jobId,
+        log,
+        (progress) => jobManager.updateProgress(jobId, progress),
+        job.voiceModel || null,
+        modeConfig,
+        job.ttsProvider || null
+      );
+      
+      // Move uploaded files to job directory and extract video durations
+      for (const scene of scenesWithAudio) {
+        if (scene.customAsset) {
+          const sourcePath = path.join(config.storage.root, scene.customAsset.filePath);
+          const targetDir = path.join(config.storage.jobs, jobId, 'assets');
+          const fileName = `scene-${scene.index}.${scene.customAsset.fileType === 'video' ? 'mp4' : 'jpg'}`;
+          const targetPath = path.join(targetDir, fileName);
+          
+          // Copy file to job directory
+          if (fs.existsSync(sourcePath)) {
+            fs.copyFileSync(sourcePath, targetPath);
+            
+            // For videos, extract actual duration to enable looping
+            let videoDuration = null;
+            if (scene.customAsset.fileType === 'video') {
+              try {
+                const { getVideoDuration } = require('../services/video/video.service');
+                videoDuration = await getVideoDuration(targetPath, log);
+                log.info({ 
+                  sceneIndex: scene.index, 
+                  videoDuration,
+                  audioDuration: scene.actualDuration 
+                }, 'Custom video duration extracted');
+              } catch (err) {
+                log.warn({ sceneIndex: scene.index, error: err.message }, 'Failed to extract video duration, will assume full length');
+              }
+            }
+            
+            // Update scene with new path, duration, and video editing options
+            scene.assets = [{
+              type: scene.customAsset.fileType,
+              localPath: targetPath,
+              source: 'custom_upload',
+              duration: videoDuration,  // ← CRITICAL: This enables looping if video < audio
+              // Video editing options (passed through from client)
+              speed: scene.customAsset.speed || 1.0,
+              trimStart: scene.customAsset.trimStart || 0,
+              trimEnd: scene.customAsset.trimEnd || null
+            }];
+          } else {
+            log.warn({ sceneIndex: scene.index, sourcePath }, 'Custom asset file not found');
+            scene.assets = []; // Will use black background
+          }
+        }
+      }
+      
+      jobManager.transitionJob(jobId, "RENDERING", {
+        scenes: scenesWithAudio,
+        progress: {
+          stage: "rendering",
+          percent: 0,
+          message: "Rendering custom video...",
+        },
+      });
+      
+      // --- Stage 2: Rendering ---
+      const jobForRendering = jobManager.getJob(jobId);
+      
+      const outputPath = await renderVideo(
+        jobForRendering.scenes,
+        jobId,
+        log,
+        (progress) => jobManager.updateProgress(jobId, progress),
+        modeConfig,
+        null // No background music for custom scenes
+      );
+      
+      jobManager.transitionJob(jobId, "COMPLETE", {
+        outputPath,
+        scenes: jobForRendering.scenes,
+        progress: { stage: "complete", percent: 100, message: "Custom video ready!" },
+      });
+      
+      // Save to database
+      try {
+        const fs = require('fs');
+        const videoModel = require('../models/video.model');
+        
+        const videoPath = outputPath;
+        const stats = fs.existsSync(videoPath) ? fs.statSync(videoPath) : null;
+        
+        if (stats && jobForRendering.userId) {
+          const totalDuration = jobForRendering.scenes.reduce((sum, scene) => {
+            return sum + (scene.actualDuration || scene.estimatedDuration || 0);
+          }, 0);
+          
+          const title = 'Custom Video - ' + new Date().toLocaleDateString();
+          
+          await videoModel.createVideo({
+            jobId: jobId,
+            userId: jobForRendering.userId,
+            title: title,
+            script: 'Custom scene-by-scene video',
+            videoMode: 'custom',
+            voiceModel: jobForRendering.voiceModel,
+            fileSize: stats.size,
+            durationSeconds: Math.round(totalDuration),
+            nicheId: null,
+            nicheName: null
+          });
+          
+          log.info({ jobId, userId: jobForRendering.userId }, 'Custom video saved to database');
+        }
+      } catch (dbErr) {
+        log.error({ jobId, error: dbErr.message }, 'Failed to save custom video to database');
+      }
+      
+      log.info({ outputPath, sceneCount: jobForRendering.scenes.length }, "Custom scenes pipeline complete");
+      return;
+      
+    } catch (err) {
+      log.error({ err }, "Custom scenes pipeline failed");
+      jobManager.failJob(jobId, err);
+      return;
+    }
+  }
+  
+  // ═══════════════════════════════════════════════════════════════
+  // STANDARD SCRIPT-BASED MODE (EXISTING)
+  // ═══════════════════════════════════════════════════════════════
+  
+  // ═══════════════════════════════════════════════════════════════
+  // ZERO-CONFIG: derive a creative brief from the script
+  // (replaces niches / hand-written prompts / manual mode+voice choice).
+  // Only runs once, on a fresh job. Never fails the pipeline.
+  // ═══════════════════════════════════════════════════════════════
+  if (initialJob.autoMode === true && !initialJob.brief && initialJob.status === 'CREATED') {
+    const brief = await generateCreativeBrief(initialJob.script, config.gemini?.apiKey || '', log);
+    const updates = { brief };
+
+    // Only fill what the user did not set explicitly.
+    if (brief.videoMode) updates.videoMode = brief.videoMode;
+    if (!initialJob.customPrompt) updates.customPrompt = brief.keywordGuidance;
+    const effectiveProvider = initialJob.ttsProvider || config.tts.provider;
+    if (!initialJob.voiceModel) {
+      if (effectiveProvider === 'edge-tts') updates.voiceModel = brief.voice;
+      else if (effectiveProvider === 'fish-audio') updates.voiceModel = defaultFishVoice(brief.presetId);
+    }
+
+    jobManager.updateJob(jobId, updates);
+    initialJob = jobManager.getJob(jobId);
+    log.info(
+      { presetId: brief.presetId, videoMode: brief.videoMode, voice: updates.voiceModel || initialJob.voiceModel, captionStyle: brief.captionStyle },
+      'Zero-config brief applied'
+    );
+  }
+
   const modeConfig = getModeConfig(initialJob.videoMode || 'documentary');
   
   log.info({ videoMode: initialJob.videoMode, modeConfig: modeConfig.label }, "Pipeline started with video mode");
@@ -108,6 +302,29 @@ async function runPipeline(jobId) {
       message: "Generating visual search queries...",
     });
 
+    // Step 1b+: SCRIPT PROFILE (zero-config jobs): read the script's form and each scene's visual
+    // intent, then adapt guidance, caption style and pace. Never fails the pipeline.
+    let scriptProfile = null;
+    if (job.autoMode === true && config.features?.adaptiveProfile !== false) {
+      try {
+        scriptProfile = await generateScriptProfile(job.script, manifest.scenes, config.gemini?.apiKey || "", log);
+        const guidance = buildGuidance(scriptProfile);
+        const brief = job.brief ? applyProfileToBrief(job.brief, scriptProfile) : job.brief;
+        // Append to the brief's own guidance only. A prompt the user wrote themselves is respected as-is.
+        const promptIsDerived = !job.customPrompt || job.customPrompt === (job.brief && job.brief.keywordGuidance);
+        if (promptIsDerived) job.customPrompt = [job.customPrompt, guidance].filter(Boolean).join("\n\n") || null;
+        job.brief = brief;
+        const byIndex = new Map(scriptProfile.scenes.map((s) => [s.index, s]));
+        manifest.scenes = manifest.scenes.map((sc, i) => {
+          const p = byIndex.get(sc.index != null ? sc.index : i);
+          return p ? { ...sc, intent: p.intent, intentSubject: p.subject || null, intentConfidence: p.confidence } : sc;
+        });
+        jobManager.updateJob(jobId, { scriptProfile, brief });
+      } catch (err) {
+        log.warn({ err: err.message }, "Script profile step failed - continuing without it");
+      }
+    }
+
     // Step 1c: Enrich all scene visual prompts in one Gemini call
     // Now with narrative context to improve prompt quality
     // Falls back to local prompts silently if Gemini is unavailable
@@ -116,7 +333,7 @@ async function runPipeline(jobId) {
     const USE_TWO_PASS_KEYWORDS = process.env.ENABLE_TWO_PASS_KEYWORDS === 'true' || false;
     
     // Pass custom prompt to Gemini if provided
-    const customPromptInstructions = job.customPrompt || null;
+    const customPromptInstructions = job.customPrompt || null; // includes script-profile guidance when available
     
     if (customPromptInstructions) {
       log.info({ 
@@ -234,6 +451,9 @@ async function runPipeline(jobId) {
     // Enrich scenes with narrative context metadata
     const scenesWithNarrative = scenesWithEntities.map((scene, index) => ({
       ...scene,
+      // Zero-config: caption style chosen by the creative brief (scene override for the renderer)
+      ...((job.brief || initialJob.brief)?.captionStyle ? { captionStyle: (job.brief || initialJob.brief).captionStyle } : {}),
+      ...(initialJob.brief?.presetId ? { presetId: initialJob.brief.presetId } : {}),
       narrativeContext: {
         position: narrativeContext.structure[index].narrativePosition,
         phase: narrativeContext.structure[index].narrativePhase,
@@ -241,6 +461,15 @@ async function runPipeline(jobId) {
       }
     }));
 
+    // ZERO-CONFIG: auto-approve — go straight to narration, no human checkpoint.
+    if (initialJob.autoApprove === true) {
+      jobManager.transitionJob(jobId, "GENERATING_VOICE", {
+        scenes: scenesWithNarrative,
+        narrativeContext: narrativeContext.themes,
+        progress: { stage: "generating_voice", percent: 0, message: "Generating narration..." },
+      });
+      log.info({ sceneCount: scenesWithNarrative.length }, "Keywords auto-approved (zero-config) - continuing");
+    } else {
     // KEYWORD REVIEW CHECKPOINT - Pause for user approval
     // User can review and edit keywords before assets are fetched
     jobManager.transitionJob(jobId, "KEYWORD_REVIEW", {
@@ -257,6 +486,7 @@ async function runPipeline(jobId) {
     // The endpoint will transition to GENERATING_VOICE and call runPipeline again
     log.info({ sceneCount: scenesWithNarrative.length }, "Pipeline paused at KEYWORD_REVIEW - waiting for user approval");
     return;
+    }
     } catch (err) {
       log.error({ err }, "Pipeline failed at PARSING stage");
       jobManager.failJob(jobId, err);
@@ -270,7 +500,8 @@ async function runPipeline(jobId) {
     const job = jobManager.getJob(jobId);
 
     // Check if niche has multi-voice setup
-    const hasMultiVoice = await voicePoolModel.hasMultiVoiceSetup(job.nicheId);
+    // No niche (zero-config) => no voice pool; skip the DB lookup entirely.
+    const hasMultiVoice = job.nicheId ? await voicePoolModel.hasMultiVoiceSetup(job.nicheId) : false;
     
     let scenesForAudio = job.scenes;
     
@@ -324,7 +555,7 @@ async function runPipeline(jobId) {
   // --- Stage 3: FETCHING ASSETS (NOW AFTER AUDIO) ---
   let scenesWithAssets;
   try {
-    // BRANCH: AI Image Generation vs Stock Assets
+    // BRANCH: AI Image Generation vs Stock Assets vs CHART GENERATION
     if (initialJob.assetSource === 'ai_generated') {
       // AI GENERATION PATH
       log.info({ 
@@ -374,16 +605,32 @@ async function runPipeline(jobId) {
       scenesWithAssets = scenesWithAudio;
       
     } else {
-      // STOCK ASSETS PATH (existing)
-      scenesWithAssets = await fetchAllSceneAssets(
+      // STOCK ASSETS PATH - standard flow
+      log.info(
+        { scenesToFetch: scenesWithAudio.length },
+        'Fetching stock assets for all scenes'
+      );
+
+      const currentJobForPace = jobManager.getJob(jobId) || initialJob;
+      const assetsFromStock = await fetchAllSceneAssets(
         scenesWithAudio,
         jobId,
         log,
         (progress) => jobManager.updateProgress(jobId, progress),
-        modeConfig, // Pass mode config for asset selection preferences
-        initialJob.useWikimedia, // Pass Wikimedia setting from job
-        initialJob.allowQuoteCards, // Pass quote card setting from job
+        modeConfig,
+        initialJob.useWikimedia,
+        initialJob.allowQuoteCards,
+        {
+          shotSeconds: paceToShotSeconds(currentJobForPace.pace || (currentJobForPace.brief && currentJobForPace.brief.pace)),
+          matchMode: currentJobForPace.matchMode || null,
+          editStyle: resolveStyle(currentJobForPace.editStyle, currentJobForPace.brief, currentJobForPace.scriptProfile || null),
+        },
       );
+
+      scenesWithAssets = assetsFromStock;
+      if (assetsFromStock.directorSummary) {
+        jobManager.updateJob(jobId, { directorReport: assetsFromStock.directorSummary });
+      }
     }
 
     jobManager.transitionJob(jobId, "RENDERING", {
@@ -497,13 +744,96 @@ async function runPipeline(jobId) {
     // Build resource usage summary for resource visualization (Task 2)
     const resourceUsageSummary = jobManager.buildResourceUsageSummary(scenesWithAssets);
     
+    // Credits for the video description: quotations + Wikimedia image attributions
+    const { ledger: sourceLedger, text: creditsText } = buildCredits(scenesWithAssets, assetAttribution);
+
+    // YouTube metadata + thumbnail (best effort: never blocks or fails the job)
+    let metadata = null;
+    let thumbnailPath = null;
+    try {
+      metadata = await generateMetadata(
+        { script: job.script, brief: job.brief, scenes: scenesWithAssets, creditsText },
+        config.gemini.apiKey,
+        log,
+      );
+      const thumb = await generateThumbnail({
+        scenes: scenesWithAssets,
+        text: metadata.thumbnailText,
+        presetId: job.brief && job.brief.presetId,
+        outPath: path.join(path.dirname(outputPath), "thumbnail.jpg"),
+        log,
+      });
+      thumbnailPath = thumb ? thumb.path : null;
+    } catch (err) {
+      log.warn({ err: err.message }, "Metadata/thumbnail step failed - continuing without it");
+    }
+
     jobManager.transitionJob(jobId, "COMPLETE", {
       outputPath,
       scenes: scenesWithAssets,
+      metadata,
+      thumbnailPath,
+      sourceLedger,
+      creditsText,
       assetAttribution,  // Store attribution metadata for final video output (REQ-7.4)
       resourceUsageSummary,  // Store resource usage summary for frontend visualization (Task 2)
       progress: { stage: "complete", percent: 100, message: "Video ready!" },
     });
+
+    // ═══════════════════════════════════════════════════════════════
+    // DATABASE PERSISTENCE: Save video record to database
+    // ═══════════════════════════════════════════════════════════════
+    try {
+      const fs = require('fs');
+      const videoModel = require('../models/video.model');
+      
+      // Get video file stats
+      const videoPath = outputPath;
+      const stats = fs.existsSync(videoPath) ? fs.statSync(videoPath) : null;
+      
+      if (stats && job.userId) {
+        // Calculate total video duration from all scenes
+        const totalDuration = scenesWithAssets.reduce((sum, scene) => {
+          return sum + (scene.actualDuration || scene.estimatedDuration || 0);
+        }, 0);
+        
+        // Create title from script (first 50 chars)
+        const title = job.script?.substring(0, 50) + (job.script?.length > 50 ? '...' : '') || 'Generated Video';
+        
+        // Save to database
+        await videoModel.createVideo({
+          jobId: jobId,
+          userId: job.userId,
+          title: title,
+          script: job.script,
+          videoMode: job.videoMode || 'documentary',
+          voiceModel: job.voiceModel,
+          fileSize: stats.size,
+          durationSeconds: Math.round(totalDuration),
+          nicheId: job.nicheId || null,
+          nicheName: job.nicheName || null
+        });
+        
+        log.info({ 
+          jobId, 
+          userId: job.userId, 
+          fileSize: stats.size,
+          durationSeconds: Math.round(totalDuration)
+        }, 'Video saved to database');
+      } else if (!job.userId) {
+        log.warn({ jobId }, 'Cannot save video to database - job has no userId');
+      } else {
+        log.warn({ jobId, videoPath }, 'Cannot save video to database - video file not found');
+      }
+    } catch (dbErr) {
+      // Don't fail the job if database save fails - video file still exists
+      log.error({ 
+        jobId, 
+        userId: job.userId,
+        error: dbErr.message,
+        stack: dbErr.stack 
+      }, 'Failed to save video to database - video file still available');
+    }
 
     log.info(
       { 

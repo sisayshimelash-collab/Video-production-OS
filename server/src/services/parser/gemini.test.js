@@ -61,7 +61,9 @@ describe("validateContract", () => {
     expect(result.assetFallback.searchKeywords).toBe("stadium crowd");
   });
 
-  test("accepts valid stat_card contract", () => {
+  // Programmatic primitives are disabled by design: the model may still suggest them, and each one is forced to
+  // "stock" with no componentData (see FORBIDDEN_PRIMITIVES in gemini.service.js).
+  test("converts a stat_card suggestion to stock (primitives are disabled)", () => {
     const result = validateContract(
       {
         visualPrimitive: "stat_card",
@@ -74,8 +76,9 @@ describe("validateContract", () => {
       },
       scene,
     );
-    expect(result.visualPrimitive).toBe("stat_card");
-    expect(result.componentData.value).toBe(91);
+    expect(result.visualPrimitive).toBe("stock");
+    expect(result.componentData).toBeNull();
+    expect(result.assetFallback.searchKeywords).toBe("stadium");
   });
 
   test("falls back to stock when stat_card has invalid componentData", () => {
@@ -93,7 +96,7 @@ describe("validateContract", () => {
     expect(result.visualPrimitive).toBe("stock");
   });
 
-  test("accepts valid quote_card", () => {
+  test("converts a quote_card suggestion to stock", () => {
     const result = validateContract(
       {
         visualPrimitive: "quote_card",
@@ -105,11 +108,11 @@ describe("validateContract", () => {
       },
       scene,
     );
-    expect(result.visualPrimitive).toBe("quote_card");
-    expect(result.componentData.quote).toBe("Football is life");
+    expect(result.visualPrimitive).toBe("stock");
+    expect(result.componentData).toBeNull();
   });
 
-  test("accepts valid timeline_card", () => {
+  test("converts a timeline_card suggestion to stock", () => {
     const result = validateContract(
       {
         visualPrimitive: "timeline_card",
@@ -125,8 +128,8 @@ describe("validateContract", () => {
       },
       scene,
     );
-    expect(result.visualPrimitive).toBe("timeline_card");
-    expect(result.componentData.year).toBe("1992");
+    expect(result.visualPrimitive).toBe("stock");
+    expect(result.componentData).toBeNull();
   });
 
   test("falls back to local prompt when searchKeywords is missing", () => {
@@ -205,6 +208,7 @@ describe("parseGeminiResponse", () => {
     const result = parseGeminiResponse(raw, 2);
     expect(result).toHaveLength(2);
     expect(result[0].visualPrimitive).toBe("stock");
+    // parseGeminiResponse only parses; forcing disabled primitives to stock happens in validateContract
     expect(result[1].visualPrimitive).toBe("stat_card");
   });
 
@@ -215,14 +219,22 @@ describe("parseGeminiResponse", () => {
     expect(result).toHaveLength(1);
   });
 
-  test("throws when count does not match", () => {
+  test("a short answer is padded with nulls so the good entries survive (scenes with null get defaults)", () => {
     const raw = JSON.stringify([
       {
         visualPrimitive: "stock",
         assetFallback: { searchKeywords: "x", styleProfile: "dark_cinematic" },
       },
     ]);
-    expect(() => parseGeminiResponse(raw, 3)).toThrow("expected 3");
+    const result = parseGeminiResponse(raw, 3);
+    expect(result).toHaveLength(3);
+    expect(result[0].assetFallback.searchKeywords).toBe("x");
+    expect(result[1]).toBeNull();
+    expect(result[2]).toBeNull();
+  });
+
+  test("throws when the answer has no JSON array at all", () => {
+    expect(() => parseGeminiResponse("sorry, I cannot help", 3)).toThrow("did not contain a JSON array");
   });
 });
 
@@ -285,8 +297,10 @@ describe("enrichScenesWithGemini — successful Gemini response", () => {
       "fake-key",
       mockLog,
     );
-    expect(result[0].visualContract.visualPrimitive).toBe("stat_card");
-    expect(result[0].visualContract.componentData.value).toBe(91);
+    // stat_card is a disabled primitive: it arrives as stock with no componentData, keywords kept
+    expect(result[0].visualContract.visualPrimitive).toBe("stock");
+    expect(result[0].visualContract.componentData).toBeNull();
+    expect(result[0].visualContract.assetFallback.searchKeywords).toContain("stadium");
     expect(result[1].visualContract.visualPrimitive).toBe("stock");
   });
 
@@ -314,7 +328,7 @@ describe("enrichScenesWithGemini — successful Gemini response", () => {
       mockLog,
     );
     expect(result[0].visualContract.emotionalPeak).toBe(true);
-    expect(result[0].visualContract.visualPrimitive).toBe("quote_card");
+    expect(result[0].visualContract.visualPrimitive).toBe("stock");
   });
 
   test("does not mutate original scenes", async () => {
@@ -374,5 +388,17 @@ describe("enrichScenesWithGemini — failure fallback", () => {
     expect(result[0].visualContract.assetFallback.searchKeywords).toBe(
       "local_fallback_0",
     );
+  });
+});
+
+describe('literalKeywords', () => {
+  const { literalKeywords } = require('./gemini.service');
+  it('drops generic backdrop words while real subject words remain', () => {
+    expect(literalKeywords('artificial intelligence data flow abstract graphics')).toBe('artificial intelligence data flow');
+    expect(literalKeywords('privacy padlock digital shield symbol')).toBe('privacy padlock digital shield');
+  });
+  it('leaves a query alone when it would be left with fewer than two words', () => {
+    expect(literalKeywords('abstract graphics')).toBe('abstract graphics');
+    expect(literalKeywords('city skyline')).toBe('city skyline');
   });
 });

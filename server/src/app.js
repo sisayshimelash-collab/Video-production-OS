@@ -16,6 +16,9 @@ const musicRoutes = require('./api/routes/music.routes');
 const voicePoolRoutes = require('./api/routes/voice-pool.routes');
 const musicPoolRoutes = require('./api/routes/music-pool.routes');
 const authRoutes = require('./api/routes/auth.routes');
+const customScenesRoutes = require('./api/routes/custom-scenes.routes');
+const scriptsRoutes = require('./api/routes/scripts.routes');
+const batchesRoutes = require('./api/routes/batches.routes');
 
 const app = express();
 
@@ -40,8 +43,8 @@ app.use('/api/niches', (req, res, next) => {
   next();
 });
 
-// Serve static files from storage directory (for music preview, exports, etc.)
-app.use('/api/storage', express.static(path.join(__dirname, '../storage')));
+// Generated files: authenticated, ownership-checked, or a short-lived signed link (see storage.routes.js)
+app.use('/api/storage', require('./api/routes/storage.routes'));
 
 // Log every request
 app.use(requestLogger);
@@ -50,6 +53,20 @@ app.use(requestLogger);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Readiness: database + the dependency checks from startup. 503 when a render dependency or the DB is down.
+app.get('/health/ready', async (req, res) => {
+  let database = { ok: true };
+  try { await require('./db/connection').testConnection(); } catch (err) { database = { ok: false, message: err.message }; }
+  const pre = req.app.locals.preflight || { checks: [], ok: true };
+  const ok = database.ok && pre.ok;
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'ready' : 'degraded',
+    database,
+    checks: pre.checks.map((c) => ({ name: c.name, ok: c.ok, message: c.message, ...(c.ok ? {} : { fix: c.fix }) })),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 app.use('/api/auth', authRoutes);
@@ -63,6 +80,9 @@ app.use('/api/content', contentRoutes);
 app.use('/api/music', musicRoutes);
 app.use('/api/voice-pool', voicePoolRoutes);
 app.use('/api/music-pool', musicPoolRoutes);
+app.use('/api/custom-scenes', customScenesRoutes);
+app.use('/api/scripts', scriptsRoutes);
+app.use('/api/batches', batchesRoutes);
 
 // 404 handler — must be after all routes
 app.use((req, res) => {

@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react'
+import { PaceSelector } from './PaceSelector'
+import { MatchSelector } from './MatchSelector'
+import { EditStyleSelector } from './EditStyleSelector'
 import api, { fetchNiches } from '../../lib/api'
+import { VoicePicker } from '../voices/VoicePicker'
+import { TopicToScript } from './TopicToScript'
 
 const PLACEHOLDER = `Paste your video script here.
 
@@ -72,21 +77,21 @@ const FISH_VOICE_OPTIONS = [
 const DEFAULT_VOICE = VOICE_OPTIONS[0].value
 const DEFAULT_FISH_VOICE = FISH_VOICE_OPTIONS[0].value
 const DEFAULT_VIDEO_MODE = 'documentary'
-const DEFAULT_TTS_PROVIDER = 'edge-tts'
+const DEFAULT_TTS_PROVIDER = 'fish-audio'
 
 /**
  * Available TTS provider options
  */
 const TTS_PROVIDERS = [
   {
+    value: 'fish-audio',
+    label: 'Fish Audio',
+    badge: 'Premium quality · Natural delivery · Free model available',
+  },
+  {
     value: 'edge-tts',
     label: 'Edge-TTS (Microsoft)',
     badge: 'Free · 100+ Voices · Word Timings',
-  },
-  {
-    value: 'fish-audio',
-    label: 'Fish Audio FREE',
-    badge: 'Free · Premium Quality · Fast',
   },
 ]
 
@@ -98,8 +103,14 @@ const TTS_PROVIDERS = [
  */
 export function JobForm({ onSubmit, disabled }) {
   const [script, setScript]         = useState('')
+  const [voicePick, setVoicePick]   = useState({ provider: null, voice: null }) // zero-config voice choice (null = AI picks)
+  const [pace, setPace]             = useState(null) // null = follow the style preset
+  const [matchMode, setMatchMode]   = useState(null) // null = balanced
+  const [editStyle, setEditStyle]   = useState(null) // null = auto
+  const [autoMode, setAutoMode]     = useState(true) // zero-config: AI chooses niche/voice/style from the script
   const [voiceModel, setVoiceModel] = useState(DEFAULT_VOICE)
   const [videoMode, setVideoMode]   = useState(DEFAULT_VIDEO_MODE)
+  const [videoModeTouched, setVideoModeTouched] = useState(false) // Auto mode only sends the format when you picked one
   const [ttsProvider, setTtsProvider] = useState(DEFAULT_TTS_PROVIDER)
   const [useWikimedia, setUseWikimedia] = useState(true) // Wikimedia enabled by default
   const [allowQuoteCards, setAllowQuoteCards] = useState(false) // Quote cards disabled by default
@@ -166,6 +177,18 @@ export function JobForm({ onSubmit, disabled }) {
     e.preventDefault()
     const trimmed = script.trim()
     if (trimmed.length >= 10) {
+      if (autoMode) {
+        // Zero-config: send ONLY the script; the server derives everything else.
+        const autoJob = { script: trimmed, auto: true }
+        if (voicePick.provider) autoJob.ttsProvider = voicePick.provider
+        if (voicePick.voice) autoJob.voiceModel = voicePick.voice
+        if (pace) autoJob.pace = pace
+        if (matchMode) autoJob.matchMode = matchMode
+        if (editStyle) autoJob.editStyle = editStyle
+        if (videoModeTouched) autoJob.videoMode = videoMode
+        onSubmit(autoJob)
+        return
+      }
       const jobData = { 
         script: trimmed, 
         voiceModel: selectedNicheId === 'custom' ? voiceModel : null, // Only send if custom
@@ -174,7 +197,10 @@ export function JobForm({ onSubmit, disabled }) {
         useWikimedia, 
         allowQuoteCards,
         customPrompt: selectedNicheId === 'custom' && useCustomPrompt ? customPrompt.trim() : null,
-        nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null
+        nicheId: selectedNicheId !== 'custom' && selectedNicheId ? parseInt(selectedNicheId) : null,
+        ...(pace ? { pace } : {}),
+        ...(matchMode ? { matchMode } : {}),
+        ...(editStyle ? { editStyle } : {}),
       }
       
       console.log('🚀 JobForm - Submitting job with data:', {
@@ -198,6 +224,8 @@ export function JobForm({ onSubmit, disabled }) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
+      <TopicToScript disabled={disabled} onGenerated={(r) => setScript(r.script)} />
+
       {/* Script textarea */}
       <div className="relative">
         <textarea
@@ -227,6 +255,35 @@ export function JobForm({ onSubmit, disabled }) {
         </div>
       </div>
 
+      {/* Zero-config toggle */}
+      <label className="flex items-start gap-3 bg-emerald-50 border border-emerald-100 rounded-lg px-4 py-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={autoMode}
+          onChange={(e) => setAutoMode(e.target.checked)}
+          disabled={disabled}
+          className="mt-0.5"
+        />
+        <span>
+          <span className="block text-xs font-semibold text-emerald-900">
+            Auto — let AI handle everything (recommended)
+          </span>
+          <span className="block text-xs text-emerald-800/80 mt-0.5">
+            Detects the topic and style, picks voice, visuals, captions and animations, and skips the keyword review.
+            Untick to choose a niche, voice and mode yourself.
+          </span>
+        </span>
+      </label>
+
+      {autoMode && (
+        <VoicePicker value={voicePick} onChange={setVoicePick} disabled={disabled} />
+      )}
+
+      <PaceSelector value={pace} onChange={setPace} disabled={disabled} />
+      <EditStyleSelector value={editStyle} onChange={setEditStyle} disabled={disabled} />
+      <MatchSelector value={matchMode} onChange={setMatchMode} disabled={disabled} />
+
+      {!autoMode && (<>
       {/* Niche/Channel Selector */}
       <div className="bg-purple-50 border border-purple-100 rounded-lg px-4 py-3 space-y-3">
         <div className="flex items-center justify-between">
@@ -376,7 +433,7 @@ export function JobForm({ onSubmit, disabled }) {
           <select
             id="video-mode-select"
             value={videoMode}
-            onChange={(e) => setVideoMode(e.target.value)}
+            onChange={(e) => { setVideoMode(e.target.value); setVideoModeTouched(true) }}
             disabled={disabled || loadingModes}
             className="
               w-full text-sm px-3 py-2 rounded-md
@@ -591,6 +648,8 @@ export function JobForm({ onSubmit, disabled }) {
           </button>
         </div>
       </div>
+
+      </>)}
 
       <button
         type="submit"

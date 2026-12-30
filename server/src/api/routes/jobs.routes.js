@@ -11,6 +11,7 @@ const jobManager = require('../../jobs/job.manager');
 const { runPipeline } = require('../../jobs/pipeline');
 const { isValidMode, getAvailableModes } = require('../../config/modes.config');
 
+const { builtinIds } = require('../../services/voice/voice-catalog');
 const router = express.Router();
 
 // Protect all job routes with authentication
@@ -20,22 +21,12 @@ router.use(requireAuth);
  * Valid edge-tts voice IDs the client is allowed to request.
  * Anything outside this list is rejected — prevents arbitrary CLI injection.
  */
-const ALLOWED_EDGE_VOICES = [
-  'en-US-AndrewNeural',
-  'en-US-BrianNeural',
-  'en-US-ChristopherNeural',
-]
+const ALLOWED_EDGE_VOICES = builtinIds('edge-tts')
 
 /**
  * Valid Fish Audio voice reference IDs
  */
-const ALLOWED_FISH_VOICES = [
-  '3cd5d89dd17a4709903c79ee8f6334ec', // Nightmare
-  'c5f56a6cc2ec4fa8920cb4c5889a3fb7', // SLAX
-  '5b5fab5900434a559c1a510dfba9289a', // Explainer
-  '5ff8e1e9dca74af9979d00e126b52cbe', // Engaging Narrator
-  '1d52151a55eb4878a997bd06e816b5f6', // Alex
-]
+const ALLOWED_FISH_VOICES = builtinIds('fish-audio')
 
 const ALLOWED_TTS_PROVIDERS = ['edge-tts', 'fish-audio']
 
@@ -51,7 +42,128 @@ const ALLOWED_TTS_PROVIDERS = ['edge-tts', 'fish-audio']
  */
 router.post('/', async (req, res, next) => {
   try {
-    const { script, voiceModel, videoMode, ttsProvider, useWikimedia, allowQuoteCards, customPrompt, nicheId } = req.body;
+    const { 
+      script, 
+      voiceModel, 
+      videoMode, 
+      ttsProvider, 
+      useWikimedia, 
+      allowQuoteCards, 
+      customPrompt, 
+      nicheId,
+      auto,          // zero-config flag (default: true when no manual settings are supplied)
+      reviewKeywords, // opt back in to the keyword review pause
+      customScenes,  // NEW: Custom scene-by-scene mode
+      scenes         // NEW: Array of { text, filePath, fileType }
+    } = req.body;
+
+    // ═══════════════════════════════════════════════════════════════
+    // CUSTOM SCENES MODE (NEW)
+    // ═══════════════════════════════════════════════════════════════
+    if (customScenes === true) {
+      // Validate custom scenes
+      if (!scenes || !Array.isArray(scenes) || scenes.length === 0) {
+        throw new ValidationError('Custom scenes mode requires a "scenes" array with at least one scene');
+      }
+
+      if (scenes.length > 50) {
+        throw new ValidationError('Maximum 50 custom scenes allowed');
+      }
+
+      // Validate each scene
+      for (let i = 0; i < scenes.length; i++) {
+        const scene = scenes[i];
+        
+        if (!scene.text || typeof scene.text !== 'string' || scene.text.trim().length < 5) {
+          throw new ValidationError(`Scene ${i + 1}: Text must be at least 5 characters`);
+        }
+        
+        if (scene.text.length > 2000) {
+          throw new ValidationError(`Scene ${i + 1}: Text exceeds 2000 characters`);
+        }
+        
+        if (!scene.filePath || typeof scene.filePath !== 'string') {
+          throw new ValidationError(`Scene ${i + 1}: File path is required`);
+        }
+        
+        if (!scene.fileType || !['image', 'video'].includes(scene.fileType)) {
+          throw new ValidationError(`Scene ${i + 1}: File type must be "image" or "video"`);
+        }
+
+        // Validate video editing options (optional)
+        if (scene.fileType === 'video') {
+          if (scene.speed !== undefined) {
+            const speed = parseFloat(scene.speed);
+            if (isNaN(speed) || speed < 0.5 || speed > 2) {
+              throw new ValidationError(`Scene ${i + 1}: Speed must be between 0.5 and 2.0`);
+            }
+          }
+
+          if (scene.trimStart !== undefined) {
+            const trimStart = parseFloat(scene.trimStart);
+            if (isNaN(trimStart) || trimStart < 0) {
+              throw new ValidationError(`Scene ${i + 1}: Trim start must be >= 0`);
+            }
+          }
+
+          if (scene.trimEnd !== undefined && scene.trimEnd !== null) {
+            const trimEnd = parseFloat(scene.trimEnd);
+            if (isNaN(trimEnd) || trimEnd < 0) {
+              throw new ValidationError(`Scene ${i + 1}: Trim end must be >= 0`);
+            }
+            
+            const trimStart = parseFloat(scene.trimStart || 0);
+            if (trimEnd <= trimStart) {
+              throw new ValidationError(`Scene ${i + 1}: Trim end must be greater than trim start`);
+            }
+          }
+        }
+      }
+
+      // Validate voice settings if provided
+      let validatedProvider = null;
+      let validatedVoice = null;
+
+      if (ttsProvider) {
+        if (!ALLOWED_TTS_PROVIDERS.includes(ttsProvider)) {
+          throw new ValidationError(`Invalid TTS provider: "${ttsProvider}". Must be one of: ${ALLOWED_TTS_PROVIDERS.join(', ')}`);
+        }
+        validatedProvider = ttsProvider;
+      }
+
+      if (voiceModel) {
+        if (validatedProvider === 'fish-audio') {
+          if (!ALLOWED_FISH_VOICES.includes(voiceModel)) {
+            throw new ValidationError(`Invalid Fish Audio voice: "${voiceModel}". Must be one of the allowed Fish Audio voices.`);
+          }
+        } else {
+          // Assume edge-tts if no provider or edge-tts provider
+          if (!ALLOWED_EDGE_VOICES.includes(voiceModel)) {
+            throw new ValidationError(`Invalid edge-tts voice: "${voiceModel}". Must be one of: ${ALLOWED_EDGE_VOICES.join(', ')}`);
+          }
+        }
+        validatedVoice = voiceModel;
+      }
+
+      // Custom scenes mode uses a simplified job creation
+      const job = jobManager.createCustomScenesJob(
+        scenes,
+        validatedVoice,
+        validatedProvider,
+        req.userId
+      );
+
+      // Start pipeline
+      runPipeline(job.id).catch(() => {
+        // Errors handled inside runPipeline
+      });
+
+      return res.status(201).json(job);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // STANDARD SCRIPT-BASED MODE (EXISTING)
+    // ═══════════════════════════════════════════════════════════════
 
     if (!script || typeof script !== 'string') {
       throw new ValidationError('Request body must include a "script" string field');
@@ -224,6 +336,13 @@ router.post('/', async (req, res, next) => {
       consistencyStrength: nicheData.consistencyStrength || 'high'
     } : null;
 
+    // ZERO-CONFIG: if the user supplied no manual settings (or asked for auto),
+    // the pipeline derives everything from the script and does not pause for review.
+    // Picking a voice/provider is allowed in auto mode (the AI decides everything else).
+    const hasManualSettings = !!(nicheId || customPrompt || videoMode);
+    const autoMode = typeof auto === 'boolean' ? auto : !hasManualSettings;
+    const autoApprove = autoMode ? reviewKeywords !== true : false;
+
     const job = jobManager.createJob(
       trimmed, 
       resolvedVoice, 
@@ -234,7 +353,9 @@ router.post('/', async (req, res, next) => {
       resolvedCustomPrompt,
       resolvedNicheId,
       nicheData ? nicheData.name : null,
-      aiSettings  // NEW: Pass AI settings from niche
+      aiSettings,  // Pass AI settings from niche
+      req.userId,  // Pass userId for database persistence
+      { autoMode, autoApprove, pace: ['calm', 'normal', 'fast'].includes(req.body.pace) ? req.body.pace : null, matchMode: ['lenient', 'balanced', 'strict'].includes(req.body.matchMode) ? req.body.matchMode : null, editStyle: ['documentary', 'kinetic', 'cinematic', 'calm', 'explainer'].includes(req.body.editStyle) ? req.body.editStyle : null }
     );
     
     console.log('✅ jobs.routes.js - Job created:', {
@@ -310,6 +431,78 @@ router.get('/:id', (req, res, next) => {
  * Supports HTTP range requests so the browser video player
  * can seek without downloading the full file.
  */
+/**
+ * "Swap this visual" - change one scene of a finished video.
+ *   GET  /api/jobs/:id/scenes/:index/alternatives?q=optional+search+words
+ *   POST /api/jobs/:id/scenes/:index/swap   { candidateId } | { mode: 'card' }   -> 202
+ * Progress is reported in job.swap ({status: working|done|failed}) and job.videoRevision.
+ * Only the job's owner may use these.
+ */
+function assertOwner(job, req) {
+  if (job.userId != null && req.userId != null && String(job.userId) !== String(req.userId)) {
+    const { NotFoundError } = require('../../lib/errors');
+    throw new NotFoundError(`Job ${job.id} not found`);
+  }
+}
+function swapService(req) {
+  return (req.app.locals && req.app.locals.swapService) || require('../../services/swap/swap.service').getSwapService();
+}
+
+router.get('/:id/scenes/:index/alternatives', async (req, res, next) => {
+  try {
+    assertOwner(jobManager.getJob(req.params.id), req);
+    const out = await swapService(req).listAlternatives(req.params.id, Number(req.params.index), { query: req.query.q, shot: req.query.shot });
+    res.json(out);
+  } catch (err) { next(err); }
+});
+
+router.get('/:id/scenes/:index/thumb', async (req, res, next) => {
+  try {
+    const job = jobManager.getJob(req.params.id);
+    assertOwner(job, req);
+    const scene = (job.scenes || []).find((s) => s.index === Number(req.params.index));
+    if (!scene) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Scene not found' } });
+    const { getSceneThumbnail } = require('../../services/swap/scene-thumb');
+    // ?shot=k previews one shot of a scene (its own picture) instead of the scene's first visual
+    const shotIx = req.query.shot != null ? Number(req.query.shot) : null;
+    const shot = shotIx != null && Array.isArray(scene.shots) ? scene.shots[shotIx] : null;
+    if (shotIx != null && !shot) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Shot not found' } });
+    const target = shot ? { index: `${scene.index}s${shotIx}`, assets: shot.assets } : scene;
+    const file = await getSceneThumbnail(job.id, target, logger.child({ jobId: job.id }));
+    if (!file) return res.status(404).json({ error: { code: 'NO_THUMBNAIL', message: 'This scene has no image file (generated card)' } });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    fs.createReadStream(file).pipe(res);
+  } catch (err) { next(err); }
+});
+
+router.post('/:id/scenes/:index/swap', async (req, res, next) => {
+  try {
+    assertOwner(jobManager.getJob(req.params.id), req);
+    const body = req.body || {};
+    const choice = body.mode === 'card' ? { mode: 'card' } : { candidateId: body.candidateId, shot: body.shot };
+    const out = await swapService(req).swapScene(req.params.id, Number(req.params.index), choice);
+    res.status(202).json(out);
+  } catch (err) {
+    if (err && err.code === 'SWAP_BUSY') return res.status(409).json({ error: { code: 'SWAP_BUSY', message: err.message } });
+    next(err);
+  }
+});
+
+router.get('/:id/thumbnail', (req, res, next) => {
+  try {
+    const job = jobManager.getJob(req.params.id);
+    if (!job.thumbnailPath || !fs.existsSync(job.thumbnailPath)) {
+      return res.status(404).json({ error: { code: 'THUMBNAIL_NOT_FOUND', message: 'No thumbnail for this job' } });
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    fs.createReadStream(job.thumbnailPath).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/video', (req, res, next) => {
   try {
     const job = jobManager.getJob(req.params.id);

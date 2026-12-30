@@ -20,8 +20,3 @@ CREATE TABLE IF NOT EXISTS content_library (
   INDEX idx_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Add some example content ideas
-INSERT INTO content_library (niche_id, title, description, script, is_completed) VALUES
-(1, 'Deep Sleep Meditation', 'Calming story about a peaceful forest journey', 'Imagine yourself walking through a misty forest at dawn...', FALSE),
-(1, 'Ocean Waves Sleep Story', 'Relaxing narrative with ocean sounds', NULL, FALSE),
-(3, 'What is Quantum Computing?', 'Explain quantum computing for beginners', 'Quantum computing represents a fundamental shift in how we process information...', FALSE);

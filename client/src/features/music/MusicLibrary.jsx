@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import MusicUploadModal from './MusicUploadModal';
 import MusicEditModal from './MusicEditModal';
-import { fetchMusic, fetchMusicStats, deleteMusic } from '../../lib/api';
+import api, { fetchMusic, fetchMusicStats, deleteMusic } from '../../lib/api';
 
 export default function MusicLibrary() {
   const [music, setMusic] = useState([]);
@@ -51,7 +51,7 @@ export default function MusicLibrary() {
     }
   };
 
-  const handlePlayPause = (track) => {
+  const handlePlayPause = async (track) => {
     if (playingTrackId === track.id) {
       // Pause current track
       audioRef.current?.pause();
@@ -59,12 +59,16 @@ export default function MusicLibrary() {
     } else {
       // Play new track
       if (audioRef.current) {
-        audioRef.current.src = `/api${track.filePath}`;
-        audioRef.current.play().catch(err => {
+        try {
+          // /api/storage needs a sign-in; an <audio> tag cannot send headers, so ask for a short-lived signed link
+          const { data } = await api.post('/storage/sign', { path: track.filePath });
+          audioRef.current.src = data.url;
+          await audioRef.current.play();
+          setPlayingTrackId(track.id);
+        } catch (err) {
           console.error('Failed to play:', err);
           alert('Failed to play audio file');
-        });
-        setPlayingTrackId(track.id);
+        }
       }
     }
   };

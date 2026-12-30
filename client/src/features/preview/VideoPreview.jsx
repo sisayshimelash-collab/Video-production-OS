@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../../lib/api';
+import { PublishKit } from './PublishKit';
 
 /**
  * VideoPreview — shows the completed video with a download button.
@@ -66,7 +67,9 @@ export function VideoPreview({ job }) {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [job]);
+  // reload only when the file can have changed — not on every status poll
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.id, job?.status, job?.videoRevision]);
 
   if (!job || job.status !== 'COMPLETE') return null;
 
@@ -160,6 +163,8 @@ export function VideoPreview({ job }) {
           Download MP4
         </button>
       </div>
+
+      <PublishKit job={job} />
     </div>
   );
 }

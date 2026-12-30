@@ -7,6 +7,7 @@ const logger = require('./src/lib/logger');
 const app = require('./src/app');
 const { validateFFmpeg } = require('./src/services/video/ffmpeg.helper');
 const { testConnection } = require('./src/db/connection');
+const { runPreflight } = require('./src/lib/preflight');
 const fs = require('fs');
 
 // ─── Process-level crash guards ───────────────────────────────────────────────
@@ -53,6 +54,19 @@ async function start() {
     process.exit(1);
   }
 
+  // Render dependencies: FFmpeg encoders, Chrome, writable storage, the voice provider.
+  // Production stops on an error-level problem; development logs it with the fix and carries on.
+  const preflight = await runPreflight(config);
+  app.locals.preflight = preflight;
+  for (const c of preflight.checks) {
+    if (c.ok) logger.info({ check: c.name }, c.message);
+    else logger[c.level === 'error' ? 'error' : 'warn']({ check: c.name, fix: c.fix }, c.message);
+  }
+  if (!preflight.ok && process.env.NODE_ENV === 'production') {
+    logger.error({ errors: preflight.errors.map((e) => e.name) }, 'Pre-flight failed — server will not start in production');
+    process.exit(1);
+  }
+
   // Log active providers
   logger.info({ provider: config.tts.provider }, 'TTS provider configured');
   logger.info(
@@ -68,6 +82,12 @@ async function start() {
   app.listen(port, () => {
     logger.info({ port }, `Video Production OS server running on http://localhost:${port}`);
     logger.info('Ready to accept jobs. POST /api/jobs to start.');
+    // Resume any batch items that were interrupted by the last shutdown.
+    try {
+      require('./src/services/batch').getBatchService().runner.recover();
+    } catch (err) {
+      logger.warn({ err: err.message }, 'Batch queue recovery failed');
+    }
   });
 }
 

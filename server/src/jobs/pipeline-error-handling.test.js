@@ -48,7 +48,10 @@ describe("Entity Detection Error Handling (Task 7.2)", () => {
   });
 
   test("batchDetectEntities handles missing Gemini API key gracefully", async () => {
-    // Remove API key
+    // Remove every spelling of the key. The app reads VPOS_GEMINI_API_KEY first (dotenv loads it from a real .env),
+    // so deleting only GEMINI_API_KEY left a key in place and sent a real request.
+    const saved = { v: process.env.VPOS_GEMINI_API_KEY, g: process.env.GEMINI_API_KEY };
+    delete process.env.VPOS_GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
 
     const scenes = [
@@ -63,10 +66,13 @@ describe("Entity Detection Error Handling (Task 7.2)", () => {
     expect(result).toHaveLength(1);
     expect(result[0].entityDetection.entities).toEqual([]);
 
-    // Should log that no Gemini key is available
-    expect(mockLog.debug).toHaveBeenCalledWith(
-      expect.stringContaining("No Gemini key")
+    // Should warn (not stay silent) that detection was skipped because no key is configured
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ sceneCount: 1 }),
+      expect.stringContaining("No Gemini API key")
     );
+    if (saved.v !== undefined) process.env.VPOS_GEMINI_API_KEY = saved.v;
+    if (saved.g !== undefined) process.env.GEMINI_API_KEY = saved.g;
   });
 
   test("batchDetectEntities handles network timeout gracefully", async () => {

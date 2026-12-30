@@ -6,6 +6,13 @@ const config = require("../../config");
 const { RenderError } = require("../../lib/errors");
 const { runFFmpeg } = require("./ffmpeg.helper");
 const { renderPrimitive } = require("./primitive.renderer");
+const { FONT_REGULAR, FONT_BOLD } = require("./font.helper");
+const { burnCaptions } = require("../captions/caption.service");
+const { renderTextCardClip } = require("./textcard.renderer");
+const { renderCitedQuoteClip, locatePhraseTime } = require("./cited-quote.renderer");
+const { fxFilter } = require("../editing/shot-effects");
+const { lumaFix, measureLuma, gradable, addEndHold, adaptiveDim, applyLook } = require("./grade");
+const { lookFilter } = require("../editing/looks");
 
 /**
  * Video Compiler — AUDIO-FIRST ARCHITECTURE
@@ -166,6 +173,45 @@ async function getAudioDuration(audioPath, log) {
   });
 }
 
+/**
+ * Extracts the precise duration of a video file using ffprobe.
+ * Used for custom video uploads to enable proper looping.
+ *
+ * @param {string} videoPath - Path to video file
+ * @param {Object} log - Logger instance
+ * @returns {Promise<number>} Duration in seconds (float)
+ */
+async function getVideoDuration(videoPath, log) {
+  const { spawn } = require("child_process");
+  
+  return new Promise((resolve, reject) => {
+    const ffprobe = spawn("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      videoPath
+    ]);
+
+    let output = "";
+    ffprobe.stdout.on("data", (data) => {
+      output += data.toString();
+    });
+
+    ffprobe.on("close", (code) => {
+      if (code !== 0) {
+        reject(new RenderError(`ffprobe failed to read video duration: ${videoPath}`));
+      } else {
+        const duration = parseFloat(output.trim());
+        if (isNaN(duration) || duration <= 0) {
+          reject(new RenderError(`Invalid video duration from ffprobe: ${output}`));
+        } else {
+          resolve(duration);
+        }
+      }
+    });
+  });
+}
+
 // ─── Ken Burns effect ─────────────────────────────────────────────────────────
 
 /**
@@ -308,6 +354,68 @@ async function renderKenBurnsClip(
   log.info({ sceneIndex, preset: preset.name }, "Ken Burns clip rendered (silent)");
 }
 
+// ─── Eased image motion (Ken Burns v2) ────────────────────────────────────────
+
+/**
+ * Motion moves for still images. Every move is a function of progress p = on/N
+ * (0..1) so a 3 s scene and a 20 s scene travel the same distance, eased with
+ * smoothstep so motion starts and ends gently. Window = (iw/zoom x ih/zoom).
+ */
+const EASE = "(on/N)*(on/N)*(3-2*(on/N))";
+const MOTION_MOVES = [
+  { name: "push_in",       z: `1+0.12*${EASE}`,    x: "(iw-iw/zoom)/2",                 y: "(ih-ih/zoom)/2" },
+  { name: "pan_right",     z: "1.12",              x: `(iw-iw/zoom)*${EASE}`,           y: "(ih-ih/zoom)/2" },
+  { name: "pull_out",      z: `1.14-0.12*${EASE}`, x: "(iw-iw/zoom)/2",                 y: "(ih-ih/zoom)/2" },
+  { name: "drift_up",      z: "1.12",              x: "(iw-iw/zoom)/2",                 y: `(ih-ih/zoom)*(1-${EASE})` },
+  { name: "pan_left",      z: "1.12",              x: `(iw-iw/zoom)*(1-${EASE})`,       y: "(ih-ih/zoom)/2" },
+  { name: "diagonal_push", z: `1+0.10*${EASE}`,    x: `(iw-iw/zoom)*(0.7-0.5*${EASE})`, y: `(ih-ih/zoom)*(0.7-0.5*${EASE})` },
+  { name: "drift_down",    z: "1.12",              x: "(iw-iw/zoom)/2",                 y: `(ih-ih/zoom)*${EASE}` },
+];
+
+/** Deterministic per scene, and never the same move for two neighbouring scenes. */
+function pickMotionMove(sceneIndex) {
+  return MOTION_MOVES[Math.abs(Number(sceneIndex) || 0) % MOTION_MOVES.length];
+}
+
+function buildMotionFilter(move, durationSecs, width, height, fps) {
+  const N = Math.max(2, Math.ceil(durationSecs * fps));
+  // Oversampled canvas (cover-cropped to the output aspect) keeps sub-pixel motion smooth.
+  const cw = Math.round((width * 1.5) / 2) * 2;
+  const ch = Math.round((height * 1.5) / 2) * 2;
+  const sub = (e) => e.replace(/\bN\b/g, String(N));
+  return (
+    `scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},setsar=1,` +
+    `zoompan=z='${sub(move.z)}':x='${sub(move.x)}':y='${sub(move.y)}':d=${N}:s=${width}x${height}:fps=${fps},` +
+    `format=yuv420p`
+  );
+}
+
+/**
+ * Still image -> SILENT clip with eased, varied camera motion.
+ * Falls back to the static renderer for very long clips (zoompan cost is O(frames)).
+ */
+async function renderMotionImageClip(imagePath, videoDuration, clipPath, sceneIndex, log, width = OUTPUT_WIDTH, height = OUTPUT_HEIGHT, fps = OUTPUT_FPS, modeConfig = null) {
+  const maxDuration = modeConfig?.visual?.kenBurnsMaxDuration ?? KB_MAX_DURATION_SECONDS;
+  if (videoDuration > maxDuration) {
+    return renderImageClip(imagePath, videoDuration, clipPath, log, width, height, fps);
+  }
+  const move = pickMotionMove(sceneIndex);
+  log.info({ sceneIndex, move: move.name, videoDuration }, "Rendering image clip with motion (silent)");
+  await runFFmpeg([
+    "-y", "-loop", "1", "-i", imagePath,
+    "-t", String(videoDuration),
+    "-an", "-c:v", "libx264", "-r", String(fps),
+    "-vf", buildMotionFilter(move, videoDuration, width, height, fps),
+    "-pix_fmt", "yuv420p",
+    clipPath,
+  ], log);
+}
+
+/** AI-generated images keep the non-cropping static layout (their composition must stay fully visible). */
+function isAiGeneratedAsset(asset) {
+  return asset.source === "ai_generated" || /^(pollinations|cloudflare|ai)/i.test(String(asset.provider || ""));
+}
+
 // ─── Static image clip ────────────────────────────────────────────────────────
 
 /**
@@ -365,12 +473,17 @@ async function renderImageClip(
 /**
  * Renders stock footage as SILENT video with exact duration.
  * Loops the video if it's shorter than required duration.
+ * Supports speed adjustment and trimming for custom videos.
  *
  * @param {string} videoPath
  * @param {number} stockDuration - Duration of the stock footage file
  * @param {number} targetDuration - Target duration (from audio)
  * @param {string} clipPath
  * @param {Object} log
+ * @param {number} width
+ * @param {number} height
+ * @param {number} fps
+ * @param {Object} editOptions - { speed, trimStart, trimEnd } for custom videos
  */
 async function renderVideoClip(
   videoPath,
@@ -381,28 +494,93 @@ async function renderVideoClip(
   width = OUTPUT_WIDTH,
   height = OUTPUT_HEIGHT,
   fps = OUTPUT_FPS,
+  editOptions = null
 ) {
-  const needsLoop = stockDuration < targetDuration;
   const fillVertical = width < height;
   const scaleFilter = buildScaleFilter(width, height, fillVertical);
 
+  // Apply video editing options if provided (for custom videos)
+  let effectiveDuration = stockDuration;
+  let inputArgs = [];
+  let filterArgs = [];
+
+  if (editOptions) {
+    const { speed = 1.0, trimStart = 0, trimEnd = null } = editOptions;
+
+    // Apply trimming
+    if (trimStart > 0 || trimEnd !== null) {
+      const actualTrimEnd = trimEnd || stockDuration;
+      effectiveDuration = actualTrimEnd - trimStart;
+      
+      log.info({ 
+        trimStart, 
+        trimEnd: actualTrimEnd, 
+        originalDuration: stockDuration, 
+        trimmedDuration: effectiveDuration 
+      }, 'Applying video trim');
+
+      inputArgs.push('-ss', String(trimStart));
+      if (trimEnd !== null) {
+        inputArgs.push('-to', String(actualTrimEnd));
+      }
+    }
+
+    // Apply speed adjustment (affects duration)
+    if (speed !== 1.0) {
+      const speedFilter = `setpts=${1/speed}*PTS`;
+      effectiveDuration = effectiveDuration / speed;
+      
+      log.info({ 
+        speed, 
+        originalDuration: stockDuration, 
+        adjustedDuration: effectiveDuration 
+      }, 'Applying video speed adjustment');
+
+      // Combine speed filter with scale filter
+      if (scaleFilter.isComplex) {
+        filterArgs = ["-filter_complex", scaleFilter.filter + `,${speedFilter}`];
+      } else {
+        filterArgs = ["-vf", scaleFilter.filter + `,${speedFilter}`];
+      }
+    } else {
+      // No speed change, use scale filter as-is
+      filterArgs = scaleFilter.isComplex
+        ? ["-filter_complex", scaleFilter.filter]
+        : ["-vf", scaleFilter.filter];
+    }
+  } else {
+    // No editing options, use scale filter as-is
+    filterArgs = scaleFilter.isComplex
+      ? ["-filter_complex", scaleFilter.filter]
+      : ["-vf", scaleFilter.filter];
+  }
+
+  const needsLoop = effectiveDuration < targetDuration;
+
   if (needsLoop) {
     log.info(
-      { stockDuration, targetDuration, gap: targetDuration - stockDuration },
-      "Stock video shorter than target — looping",
+      { effectiveDuration, targetDuration, gap: targetDuration - effectiveDuration },
+      "Video shorter than target — looping",
     );
   }
+
+  // With -filter_complex the graph output must be labelled AND mapped; mapping 0:v:0 as well would add the raw,
+  // unscaled input as a second video stream (which players/concat may pick instead of the scaled one).
+  const complexIdx = filterArgs.indexOf("-filter_complex");
+  const isComplexGraph = complexIdx !== -1;
+  if (isComplexGraph) filterArgs[complexIdx + 1] = `${filterArgs[complexIdx + 1]}[vout]`;
 
   const baseArgs = [
     "-y",
     ...(needsLoop ? ["-stream_loop", "-1"] : []),
+    ...inputArgs,  // Add trim args here (before -i)
     "-i",
     videoPath,
     "-t",
     String(targetDuration),
     "-an", // NO AUDIO STREAM
     "-map",
-    "0:v:0",
+    isComplexGraph ? "[vout]" : "0:v:0",
     "-c:v",
     "libx264",
     "-r",
@@ -410,11 +588,6 @@ async function renderVideoClip(
     "-pix_fmt",
     "yuv420p",
   ];
-  
-  // Use -filter_complex for complex filters (blur background), -vf for simple filters
-  const filterArgs = scaleFilter.isComplex
-    ? ["-filter_complex", scaleFilter.filter]
-    : ["-vf", scaleFilter.filter];
   
   const args = [...baseArgs, ...filterArgs, clipPath];
 
@@ -478,10 +651,10 @@ async function renderAnimatedStatCard(
       `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
       `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     // Fallback: solid black background
@@ -494,10 +667,10 @@ async function renderAnimatedStatCard(
     filterComplex = 
       `[0:v]` +
       `drawbox=x=(iw-80)/2:y=60:w=80:h=5:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanLabel}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=120:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xf59e0b@0.4:fontsize=184:x=(w-text_w)/2-2:y=(h-text_h)/2-2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${counterExpr}\\:d}':fontcolor=0xffffff:fontsize=180:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanSuffix}:fontcolor=0xa3a3a3:fontsize=48:x=(w-text_w)/2:y=(h/2)+140:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
       `[v]`;
   }
 
@@ -570,9 +743,9 @@ async function renderAnimatedTimeline(
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.2:t=fill,` +
       `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252@0.8:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     inputArgs = [
@@ -585,9 +758,9 @@ async function renderAnimatedTimeline(
       `[0:v]` +
       `drawbox=x=160:y=${OUTPUT_HEIGHT / 2 - 110}:w=${lineWidth}:h=2:color=0x525252:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
       `drawbox=x=(iw-24)/2:y=${OUTPUT_HEIGHT / 2 - 122}:w=24:h=24:color=0xf59e0b:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanYear}:fontcolor=0xf59e0b:fontsize=120:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 - 50}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanEvent}:fontcolor=0xffffff:fontsize=56:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 80}:enable='between(t\\,${appearTime}\\,${disappearTime})',` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanDetail}:fontcolor=0xa3a3a3:fontsize=32:x=(w-text_w)/2:y=${OUTPUT_HEIGHT / 2 + 160}:enable='between(t\\,${appearTime}\\,${disappearTime})'` +
       `[v]`;
   }
 
@@ -664,7 +837,7 @@ async function renderAnimatedChart(
   }
 
   // Build filter chain with timed animations
-  let filterComplex = `${filterStart}drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanTitle}:fontcolor=0xffffff:fontsize=48:x=(w-text_w)/2:y=100:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+  let filterComplex = `${filterStart}drawtext=fontfile=${FONT_BOLD}:text=${cleanTitle}:fontcolor=0xffffff:fontsize=48:x=(w-text_w)/2:y=100:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
   // Add bars with counters
   safeEntities.forEach((entity, i) => {
@@ -689,10 +862,10 @@ async function renderAnimatedChart(
     filterComplex += `,drawbox=x=${BAR_AREA_LEFT}:y=${barY}:w=${targetWidth}:h=${BAR_HEIGHT}:color=${color}@0.9:t=fill:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
     // Entity name with visibility
-    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanName}:fontcolor=0xffffff:fontsize=36:x=${BAR_AREA_LEFT - 280}:y=${barY + BAR_HEIGHT / 2 - 18}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+    filterComplex += `,drawtext=fontfile=${FONT_BOLD}:text=${cleanName}:fontcolor=0xffffff:fontsize=36:x=${BAR_AREA_LEFT - 280}:y=${barY + BAR_HEIGHT / 2 - 18}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
 
     // Animated value counter with visibility
-    filterComplex += `,drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text='%{eif\\:${valueCounter}\\:d}':fontcolor=0xffffff:fontsize=40:x=${BAR_AREA_LEFT + targetWidth + 16}:y=${barY + BAR_HEIGHT / 2 - 20}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
+    filterComplex += `,drawtext=fontfile=${FONT_BOLD}:text='%{eif\\:${valueCounter}\\:d}':fontcolor=0xffffff:fontsize=40:x=${BAR_AREA_LEFT + targetWidth + 16}:y=${barY + BAR_HEIGHT / 2 - 20}:enable='between(t\\,${appearTime}\\,${disappearTime})'`;
   });
 
   // Add trim filter before closing the filter chain
@@ -761,18 +934,18 @@ async function renderAnimatedQuote(
     filterComplex =
       `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bg];` +
       `[bg]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.65:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b@0.8:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200),` +
       `trim=duration=${duration},setpts=PTS-STARTPTS[v]`;
   } else {
     inputArgs = ["-y", "-f", "lavfi", "-i", `color=c=0x0a0a0a:s=${width}x${height}:d=${duration}:r=${fps}`];
     filterComplex =
-      `[0:v]drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
+      `[0:v]drawtext=fontfile=${FONT_BOLD}:text=QUOTE:fontcolor=0xf59e0b@0.15:fontsize=280:x=120:y=300,` +
       `drawbox=x=80:y=0:w=6:h=400:color=0xf59e0b:t=fill,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arial.ttf:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
-      `drawtext=fontfile=C\\\\:/Windows/Fonts/arialbd.ttf:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200)[v]`;
+      `drawtext=fontfile=${FONT_REGULAR}:text=${cleanQuote}:fontcolor=0xffffff:fontsize=52:x=160:y=(h-text_h)/2,` +
+      `drawtext=fontfile=${FONT_BOLD}:text=${cleanAuthor}:fontcolor=0xf59e0b:fontsize=32:x=(w-text_w)/2:y=(h+200)[v]`;
   }
 
   const args = [
@@ -879,6 +1052,24 @@ async function renderPrimitiveClip(
       );
       break;
 
+    case "cited_quote":
+      await renderCitedQuoteClip(componentData, videoDuration, clipPath, log, width, height, fps, {
+        emphasisAt: locatePhraseTime(scene, componentData.keyPhrase),
+      });
+      break;
+
+    case "text_card":
+      await renderTextCardClip(componentData, videoDuration, clipPath, log, width, height, fps);
+      break;
+
+    case "black_screen":
+      await runFFmpeg(
+        ["-y", "-f", "lavfi", "-i", `color=c=black:s=${width}x${height}:r=${fps}`, "-t", String(videoDuration),
+          "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clipPath],
+        log,
+      );
+      break;
+
     case "quote_card":
       await renderAnimatedQuote(
         componentData,
@@ -922,6 +1113,186 @@ async function renderPrimitiveClip(
 
 // ─── Scene dispatcher ─────────────────────────────────────────────────────────
 
+// ─── One visual for a stretch of time (a whole scene, or one shot of it) ──────
+
+/**
+ * Renders a single photo/clip asset as a SILENT clip of exactly `duration` seconds.
+ * `motionKey` picks the camera move for stills; `shotIndex` > 0 on a re-used clip starts it at a
+ * different point so two shots from one clip do not look identical.
+ */
+async function renderAssetSegment(asset, duration, segPath, motionKey, shotIndex, log, outputWidth, outputHeight, outputFps, modeConfig) {
+  if (asset.type === "video") {
+    const stockDuration = asset.duration || duration;
+    let editOptions = asset.speed || asset.trimStart || asset.trimEnd ? {
+      speed: asset.speed || 1.0,
+      trimStart: asset.trimStart || 0,
+      trimEnd: asset.trimEnd || null
+    } : null;
+    if (!editOptions && asset.reusedForShot && asset.duration && asset.duration > duration + 1) {
+      const room = asset.duration - duration - 0.2;
+      editOptions = { speed: 1.0, trimStart: Math.round(((shotIndex * duration) % room) * 10) / 10, trimEnd: null };
+    }
+    await renderVideoClip(asset.localPath, stockDuration, duration, segPath, log, outputWidth, outputHeight, outputFps, editOptions);
+  } else if (asset.panEffect || (config.features?.imageMotion !== false && !isAiGeneratedAsset(asset))) {
+    // Every real still image moves: eased, varied camera moves (VPOS_IMAGE_MOTION=false for static)
+    await renderMotionImageClip(asset.localPath, duration, segPath, motionKey, log, outputWidth, outputHeight, outputFps, modeConfig);
+  } else {
+    await renderImageClip(asset.localPath, duration, segPath, log, outputWidth, outputHeight, outputFps);
+  }
+}
+
+const SHOT_TRANSITIONS = ["fade", "smoothleft", "fade", "zoomin", "fade", "smoothright"];
+
+/**
+ * Joins shot clips into one scene clip with short crossfades.
+ * Each shot (except the last) was rendered `fade` seconds longer; every crossfade eats exactly that
+ * overlap, so the result is exactly the sum of the planned shot durations (audio stays in sync).
+ */
+async function joinShotClips(segPaths, durations, fade, outPath, log, outputWidth, outputHeight, outputFps, presetKey = 0, edit = null) {
+  const n = segPaths.length;
+  const total = durations.reduce((a, b) => a + b, 0);
+  const inputs = segPaths.flatMap((p) => ["-i", p]);
+  const filters = [];
+  // in-shot effects (punch-in / shake / flash) are applied per input, inside the same encode
+  const labels = [];
+  for (let k = 0; k < n; k++) {
+    const fxChain = edit && edit.fx ? fxFilter(edit.fx[k], outputWidth, outputHeight) : "";
+    const bright = edit && edit.bright && edit.bright[k] ? `eq=brightness=${edit.bright[k]}` : "";
+    const chain = [bright, fxChain].filter(Boolean).join(",");
+    if (chain) { filters.push(`[${k}:v]${chain}[f${k}]`); labels.push(`[f${k}]`); } else labels.push(`[${k}:v]`);
+  }
+  let label = labels[0];
+  let offset = 0;
+  for (let k = 1; k < n; k++) {
+    offset += durations[k - 1];
+    const last = k === n - 1;
+    const post = last && edit && edit.post ? edit.post : "";
+    const out = last && !post ? "[vout]" : last ? "[xlast]" : `[x${k}]`;
+    const tr = edit && edit.transitions && edit.transitions[k - 1]
+      ? edit.transitions[k - 1]
+      : { name: SHOT_TRANSITIONS[(presetKey + k) % SHOT_TRANSITIONS.length], dur: fade };
+    filters.push(`${label}${labels[k]}xfade=transition=${tr.name}:duration=${tr.dur}:offset=${offset.toFixed(3)}${out}`);
+    label = out;
+    if (last && post) { filters.push(`[xlast]${post}[vout]`); label = "[vout]"; }
+  }
+  if (n === 1) filters.push(`${label}null[vout]`);
+  await runFFmpeg([
+    "-y", ...inputs,
+    "-filter_complex", filters.join(";"),
+    "-map", "[vout]", "-an",
+    "-t", String(total),
+    "-r", String(outputFps),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+    outPath,
+  ], log);
+}
+
+/** Lays a transparent 3D card clip over a rendered shot segment (in place). Non-fatal: the plain shot stays if it fails. */
+async function overlayCard(segPath, cardPath, w, h, fps, log, opts = {}) {
+  const dim = Number.isFinite(opts.dim) ? opts.dim : 0.2;
+  const blur = Number.isFinite(opts.blur) && opts.blur > 0 ? opts.blur : 0;
+  const tmp = `${segPath}.ov.mp4`;
+  try {
+    // the card may be longer than the picture (it carries a safety margin): the result must keep the PICTURE's length
+    const baseDur = await getVideoDuration(segPath, log);
+    // footage that is already dark must not be dimmed to black behind the card
+    const useDim = adaptiveDim(dim, await measureLuma(segPath, Math.min(0.5, baseDur / 2)));
+    await runFFmpeg([
+      "-y", "-i", segPath, "-c:v", "libvpx-vp9", "-i", cardPath,
+      "-filter_complex", `[1:v]scale=${w}:${h},format=argb[c];[0:v]eq=brightness=-${useDim}:saturation=0.85${blur ? `,gblur=sigma=${blur}` : ""}[d];[d][c]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]`,
+      "-map", "[v]", "-an", "-t", String(baseDur), "-r", String(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", tmp,
+    ], log);
+    fs.renameSync(tmp, segPath);
+  } catch (err) {
+    log.warn({ err: err.message }, "3D card overlay failed - keeping the plain shot");
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  }
+}
+
+/** Hard-cut join (no re-encode) used when crossfades are off or a shot is too short to fade. */
+async function concatShotClips(segPaths, outPath, log) {
+  const listPath = `${outPath}.shots.txt`;
+  fs.writeFileSync(listPath, segPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join("\n"));
+  try {
+    await runFFmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outPath], log);
+  } finally {
+    try { fs.unlinkSync(listPath); } catch { /* ignore */ }
+  }
+}
+
+/** Renders every shot of a scene and joins them into the scene's silent clip. */
+async function renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig) {
+  const shots = scene.shots;
+  const fadeCfg = Number(config.features?.shotFade);
+  let fade = Number.isFinite(fadeCfg) ? Math.max(0, Math.min(fadeCfg, 0.5)) : 0.2;
+  // a crossfade needs room: skip it when any shot is too short to host one at both ends
+  // edit-style plan: per-boundary transitions + in-shot effects (absent => legacy uniform crossfade)
+  const planned = shots.slice(0, -1).every((s) => s.transitionOut);
+  if (!planned && shots.some((s) => s.duration < fade * 2 + 0.4)) fade = 0;
+  // never below ~2 frames: a ~1-frame xfade silently cuts the rest of the scene off
+  const transitions = planned ? shots.slice(0, -1).map((s) => ({ ...s.transitionOut, dur: Math.max(0.07, Number(s.transitionOut.dur) || 0.07) })) : null;
+  const edit = {
+    transitions,
+    fx: shots.map((s) => s.fx || null),
+    post: scene.editPost || "",
+  };
+  if (planned) fade = 1; // marker: "use the planned join"
+
+  const segDir = path.dirname(clipPath);
+  const durations = shots.map((x) => x.duration);
+  // a shot whose picture file has gone missing borrows a neighbour's picture instead of blacking out the scene
+  const okAsset = (a) => a && a.localPath && fs.existsSync(a.localPath);
+  const firstOk = shots.map((x) => x.assets[0]).find(okAsset);
+  if (!firstOk) throw new RenderError(`Scene ${scene.index}: no shot has a usable picture`);
+  shots.forEach((x, k) => {
+    if (okAsset(x.assets[0])) return;
+    log.warn({ sceneIndex: scene.index, shot: k, missing: x.assets[0] && x.assets[0].localPath }, "Shot picture missing - reusing a neighbour");
+    const near = [shots[k - 1], shots[k + 1]].filter(Boolean).map((y) => y.assets[0]).find(okAsset) || firstOk;
+    x.assets = [{ ...near, reusedForShot: true }];
+  });
+
+  async function attempt(useFade) {
+    const segPaths = [];
+    edit.bright = [];
+    try {
+      for (let k = 0; k < shots.length; k++) {
+        const asset = shots[k].assets[0];
+        const segPath = path.join(segDir, `clip_${scene.index}_shot${k}.mp4`);
+        if (!asset.localPath || !fs.existsSync(asset.localPath)) {
+          throw new RenderError(`Scene ${scene.index} shot ${k} missing asset file: ${asset.localPath}`);
+        }
+        const tail = useFade > 0 && k < shots.length - 1 ? (planned ? transitions[k].dur : useFade) : 0;
+        const dur = shots[k].duration + tail;
+        await renderAssetSegment(asset, dur, segPath, scene.index * 3 + k, k, log, outputWidth, outputHeight, outputFps, modeConfig);
+        segPaths.push(segPath);
+        // cohesion: nudge each stock shot toward a common exposure (small, capped; applied in the join)
+        edit.bright[k] = config.features?.grade !== false && gradable(asset) ? lumaFix(await measureLuma(segPath, Math.min(0.3, dur / 2))) : 0;
+        const ov = shots[k].overlay;
+        if (ov && ov.path && fs.existsSync(ov.path)) await overlayCard(segPath, ov.path, outputWidth, outputHeight, outputFps, log);
+      }
+      if (useFade > 0) {
+        await joinShotClips(segPaths, durations, useFade, clipPath, log, outputWidth, outputHeight, outputFps, scene.index, edit);
+        // safety net: a join that came out short would desync voice and picture - fall back to hard cuts
+        const want = durations.reduce((a, b) => a + b, 0);
+        const got = await getVideoDuration(clipPath).catch(() => want);
+        if (got < want - 0.25) throw new RenderError(`Scene ${scene.index}: joined clip is ${got.toFixed(2)}s, expected ${want.toFixed(2)}s`);
+      } else await concatShotClips(segPaths, clipPath, log);
+    } finally {
+      for (const p of segPaths) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
+    }
+  }
+
+  try {
+    await attempt(fade);
+  } catch (err) {
+    if (!(fade > 0)) throw err;
+    log.warn({ sceneIndex: scene.index, err: err.message }, "Crossfade render failed - retrying with hard cuts");
+    fade = 0;
+    await attempt(0);
+  }
+  log.info({ sceneIndex: scene.index, shots: shots.length, fade: planned ? "planned" : fade }, "Scene rendered as multiple shots");
+}
+
 /**
  * Renders a single scene as SILENT video using actualDuration from audio.
  *
@@ -932,7 +1303,26 @@ async function renderPrimitiveClip(
  * @param {string} clipPath - Output path for silent video clip
  * @param {Object} log
  */
+/** Renders one scene's silent clip; an explainer card (scene.sceneOverlay) is laid over the finished background. */
 async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
+  await renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+  // camera move for a one-picture scene (multi-shot scenes get theirs per shot, inside the join)
+  if (scene.cam && !(scene.shots && scene.shots.length > 1)) {
+    const { camFilter } = require("../editing/shot-effects");
+    const chain = [...camFilter(scene.cam, outputWidth, outputHeight), "setsar=1"].join(",");
+    await applyLook(clipPath, chain, log, { duration: scene.actualDuration });
+  }
+  // colour look: stock footage only, applied before any card so cards keep their own colours
+  if (scene.look && (scene.shots || [scene]).some((x) => (x.assets || []).some(gradable))) {
+    await applyLook(clipPath, lookFilter(scene.look, outputWidth, outputHeight), log);
+  }
+  const ov = scene.sceneOverlay;
+  if (ov && ov.path && fs.existsSync(ov.path)) {
+    await overlayCard(clipPath, ov.path, outputWidth, outputHeight, outputFps, log, { dim: ov.dim, blur: ov.blur });
+  }
+}
+
+async function renderSceneClipBase(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig = null) {
   if (!scene.assets || scene.assets.length === 0) {
     throw new RenderError(`Scene ${scene.index} has no assets`);
   }
@@ -977,6 +1367,13 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
     return;
   }
 
+  // ── Several shots (fast cutting): each shot has its own visual ─────────────
+  if (config.features?.shots !== false && Array.isArray(scene.shots) && scene.shots.length > 1
+      && scene.shots.every((sh) => sh.assets && sh.assets[0] && sh.assets[0].localPath && sh.assets[0].type !== "primitive")) {
+    await renderShotsClip(scene, clipPath, log, outputWidth, outputHeight, outputFps, modeConfig);
+    return;
+  }
+
   // ── Stock / image asset ─────────────────────────────────────────────────── 
   if (!fs.existsSync(asset.localPath)) {
     throw new RenderError(
@@ -989,43 +1386,7 @@ async function renderSceneClip(scene, clipPath, log, outputWidth, outputHeight, 
     "Rendering scene clip (silent)",
   );
 
-  if (asset.type === "video") {
-    const stockDuration = asset.duration || videoDuration;
-    await renderVideoClip(
-      asset.localPath,
-      stockDuration,
-      videoDuration,
-      clipPath,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-    );
-  } else if (asset.panEffect) {
-    // image_pan strategy — Ken Burns slow zoom/pan effect
-    await renderKenBurnsClip(
-      asset.localPath,
-      videoDuration,
-      clipPath,
-      scene.index,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-      modeConfig,
-    );
-  } else {
-    // Standard stock image — static with scale/pad
-    await renderImageClip(
-      asset.localPath,
-      videoDuration,
-      clipPath,
-      log,
-      outputWidth,
-      outputHeight,
-      outputFps,
-    );
-  }
+  await renderAssetSegment(asset, videoDuration, clipPath, scene.index, 0, log, outputWidth, outputHeight, outputFps, modeConfig);
 
   log.info({ sceneIndex: scene.index, clipPath }, "Scene clip done (silent)");
 }
@@ -1309,7 +1670,10 @@ async function assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, 
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
 
-async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, musicConfig = null) {
+async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, musicConfig = null, options = {}) {
+  // options.onlyScenes: scene indexes to (re)render; every other scene reuses its kept clip when present.
+  // options.outputName: file name inside the job's export folder (default video.mp4).
+  const onlyScenes = Array.isArray(options.onlyScenes) ? new Set(options.onlyScenes) : null;
   // Use mode config resolution if available, fallback to defaults
   const OUTPUT_WIDTH_DYNAMIC = modeConfig?.resolution?.width ?? 1920;
   const OUTPUT_HEIGHT_DYNAMIC = modeConfig?.resolution?.height ?? 1080;
@@ -1359,6 +1723,16 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     
     const clipPath = path.join(clipsDir, `clip_${scene.index}.mp4`);
 
+    // Fast path for "swap this visual": untouched scenes reuse their finished clip (captions already burned in).
+    if (onlyScenes && !onlyScenes.has(scene.index) && fs.existsSync(clipPath) && fs.statSync(clipPath).size > 0) {
+      silentClipPaths.push(clipPath);
+      audioPaths.push(scene.audioPath);
+      if (onProgress) {
+        onProgress({ stage: "rendering", percent: Math.round(((i + 1) / scenes.length) * 90), message: `Reused scene ${i + 1} of ${scenes.length}` });
+      }
+      continue;
+    }
+
     // Per-scene error isolation: a single scene failing (e.g. FFmpeg chokes on
     // unusual characters in a drawtext filter) must NOT abort the whole render.
     // Fall back to a solid black clip of the correct duration so the final
@@ -1383,6 +1757,13 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
       ], log);
     }
 
+    // Burn word-timed captions into the clip (non-fatal on failure)
+    await burnCaptions(clipPath, scene, modeConfig, log, {
+      width: OUTPUT_WIDTH_DYNAMIC,
+      height: OUTPUT_HEIGHT_DYNAMIC,
+      fps: OUTPUT_FPS_DYNAMIC,
+    });
+
     silentClipPaths.push(clipPath);
     audioPaths.push(scene.audioPath);
 
@@ -1395,7 +1776,7 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     }
   }
 
-  const outputPath = path.join(exportsDir, "video.mp4");
+  const outputPath = path.join(exportsDir, options.outputName || "video.mp4");
   
   // Phase 3: Assemble final video with background music
   log.info({ sceneCount: scenes.length, hasMusic: !!musicConfig }, "Assembling final video");
@@ -1416,6 +1797,26 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     await assembleFinalVideo(silentClipPaths, audioPaths, outputPath, log, RENDERING_PRESET, RENDERING_CRF);
   }
 
+  // Sound design: whooshes / hits laid under the finished audio (non-fatal)
+  if (config.features?.sfx !== false) {
+    try {
+      const { planSfxEvents, writeSfxWav, mixSfxIntoVideo } = require("../audio/sfx");
+      const events = planSfxEvents(scenes);
+      if (events.length) {
+        const total = scenes.reduce((n, sc) => n + (Number(sc.actualDuration) || 0), 0) + 1;
+        const wav = path.join(exportsDir, "_sfx.wav");
+        writeSfxWav(events, total, wav);
+        try { await mixSfxIntoVideo(outputPath, wav, config.features.sfxVolume, log); } finally { try { fs.unlinkSync(wav); } catch { /* ignore */ } }
+        log.info({ events: events.length }, "Sound design mixed in");
+      }
+    } catch (sfxErr) {
+      log.warn({ err: sfxErr.message }, "Sound design failed - video keeps its original audio");
+    }
+  }
+
+  // Ending hold: the last picture stays a beat after the final word (VPOS_END_HOLD seconds, 0 = off)
+  await addEndHold(outputPath, Number(config.features?.endHold) || 0, log, { preset: RENDERING_PRESET, crf: RENDERING_CRF });
+
   if (onProgress) {
     onProgress({
       stage: "rendering",
@@ -1424,16 +1825,18 @@ async function renderVideo(scenes, jobId, log, onProgress, modeConfig = null, mu
     });
   }
 
-  // Clean up intermediate clips
-  for (const clipPath of silentClipPaths) {
-    try {
-      fs.unlinkSync(clipPath);
-    } catch {
-      /* non-fatal */
+  // Intermediate clips are KEPT (VPOS_KEEP_CLIPS, default on) so "swap this visual" only re-renders one scene.
+  if (config.features?.keepClips === false) {
+    for (const clipPath of silentClipPaths) {
+      try {
+        fs.unlinkSync(clipPath);
+      } catch {
+        /* non-fatal */
+      }
     }
   }
 
   return outputPath;
 }
 
-module.exports = { renderVideo };
+module.exports = { renderVideo, renderShotsClip, renderSceneClip, getVideoDuration, MOTION_MOVES, pickMotionMove, buildMotionFilter, renderMotionImageClip };

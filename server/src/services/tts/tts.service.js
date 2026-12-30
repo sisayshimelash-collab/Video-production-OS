@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const config = require('../../config');
 const logger = require('../../lib/logger');
 const { TtsError } = require('../../lib/errors');
+const { buildSceneWords } = require('./word-timing');
 // Tone classification temporarily disabled due to edge-tts CLI arg parsing issues on Windows
 // const { classifySceneTones, styleFromTone } = require('./narrationStyle.service');
 
@@ -162,7 +163,20 @@ async function generateSceneAudio(scene, jobId, log, voiceModel = null, modeConf
       'Audio generated with actual duration extracted'
     );
 
-    return { ...result, actualDuration };
+    // Word timings for captions and shot cuts: the provider's own (Edge), else the real pauses in the audio (Fish).
+    // Non-fatal: without them the renderer keeps its length-weighted estimate.
+    let words = null; let wordsSource = 'estimate';
+    try {
+      const built = await buildSceneWords({
+        text: scene.text, duration: actualDuration, timings: result.timings, audioPath, ffmpegPath: config.ffmpeg.path,
+      });
+      if (built) { words = built.words; wordsSource = built.source; }
+    } catch (wErr) {
+      sceneLog.warn({ err: wErr.message }, 'Word timing failed - captions will use estimated timing');
+    }
+    sceneLog.info({ wordsSource }, 'Word timing source');
+
+    return { ...result, actualDuration, words, wordsSource };
   } catch (err) {
     if (err instanceof TtsError) throw err;
     throw new TtsError(`Audio generation failed for scene ${scene.index}: ${err.message}`);
@@ -232,6 +246,8 @@ async function generateAllSceneAudio(scenes, jobId, log, onProgress, voiceModel 
       ...scene,
       audioPath:     result.audioPath,
       audioTimings:  result.timings,
+      ...(result.words ? { words: result.words } : {}),
+      wordsSource:   result.wordsSource || 'estimate',
       durationHint:  result.durationSeconds,
       actualDuration: result.actualDuration,
     });
