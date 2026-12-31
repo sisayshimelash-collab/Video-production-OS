@@ -7,6 +7,8 @@ const { requireAuth } = require('../middleware/auth.middleware');
 const { pool } = require('../../db/connection');
 const config = require('../../config');
 const logger = require('../../lib/logger');
+const jobManager = require('../../jobs/job.manager');
+const { canReadJob, canDeleteFromJob, isSafeSegment } = require('../../lib/ownership');
 
 const router = express.Router();
 
@@ -24,6 +26,19 @@ async function getUserJobIds(userId) {
     [userId]
   );
   return new Set(videos.map(v => v.job_id));
+}
+
+/** The job, or null when the id is malformed, missing or unreadable. */
+function findJob(jobId) {
+  if (!isSafeSegment(jobId)) return null;
+  try { return jobManager.getJob(jobId); } catch { return null; }
+}
+
+/** Absolute path of an asset the user may read, or null (callers answer 404 either way). */
+function readableAssetPath({ jobId, filename }, userId) {
+  if (!isSafeSegment(filename) || !canReadJob(findJob(jobId), userId)) return null;
+  const filePath = path.join(config.storage.jobs, jobId, 'assets', filename);
+  return fs.existsSync(filePath) ? filePath : null;
 }
 
 /**
@@ -260,10 +275,10 @@ router.get('/', async (req, res, next) => {
  */
 router.get('/:jobId/:filename', (req, res, next) => {
   try {
-    const { jobId, filename } = req.params;
-    const filePath = path.join(config.storage.jobs, jobId, 'assets', filename);
+    const { filename } = req.params;
+    const filePath = readableAssetPath(req.params, req.userId);
     
-    if (!fs.existsSync(filePath)) {
+    if (!filePath) {
       return res.status(404).json({ error: 'Asset not found' });
     }
     
@@ -312,7 +327,7 @@ router.get('/:jobId/:filename', (req, res, next) => {
     } else {
       // For images, just send the file
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400'); // Cache for 1 day
+      res.setHeader('Cache-Control', 'private, max-age=86400'); // Cache for 1 day
       fs.createReadStream(filePath).pipe(res);
     }
     
@@ -327,10 +342,10 @@ router.get('/:jobId/:filename', (req, res, next) => {
  */
 router.get('/:jobId/:filename/download', (req, res, next) => {
   try {
-    const { jobId, filename } = req.params;
-    const filePath = path.join(config.storage.jobs, jobId, 'assets', filename);
+    const { filename } = req.params;
+    const filePath = readableAssetPath(req.params, req.userId);
     
-    if (!fs.existsSync(filePath)) {
+    if (!filePath) {
       return res.status(404).json({ error: 'Asset not found' });
     }
     
@@ -343,10 +358,10 @@ router.get('/:jobId/:filename/download', (req, res, next) => {
 
 /**
  * DELETE /api/assets/clear/all
- * Clear all cached assets (dangerous operation)
+ * Clear all of the signed-in user's cached assets (dangerous operation)
  * IMPORTANT: This route must come BEFORE /:jobId/:filename to avoid path collision
  */
-router.delete('/clear/all', (req, res, next) => {
+router.delete('/clear/all', async (req, res, next) => {
   try {
     const jobsDir = config.storage.jobs;
     
@@ -354,6 +369,7 @@ router.delete('/clear/all', (req, res, next) => {
       return res.json({ success: true, message: 'No assets to clear', deleted: 0 });
     }
     
+    const libraryJobIds = await getUserJobIds(req.userId);
     let deletedCount = 0;
     let totalSize = 0;
     
@@ -361,6 +377,7 @@ router.delete('/clear/all', (req, res, next) => {
       .filter(entry => entry.isDirectory());
     
     for (const jobDir of jobDirs) {
+      if (!canDeleteFromJob(findJob(jobDir.name), req.userId, libraryJobIds)) continue;
       const assetsDir = path.join(jobsDir, jobDir.name, 'assets');
       
       if (!fs.existsSync(assetsDir)) continue;
@@ -376,7 +393,7 @@ router.delete('/clear/all', (req, res, next) => {
       }
     }
     
-    logger.info({ deletedCount, totalSize }, 'All cached assets cleared');
+    logger.info({ userId: req.userId, deletedCount, totalSize }, 'All cached assets cleared');
     
     res.json({
       success: true,
@@ -394,12 +411,12 @@ router.delete('/clear/all', (req, res, next) => {
  * DELETE /api/assets/:jobId/:filename
  * Delete a single asset file
  */
-router.delete('/:jobId/:filename', (req, res, next) => {
+router.delete('/:jobId/:filename', async (req, res, next) => {
   try {
     const { jobId, filename } = req.params;
-    const filePath = path.join(config.storage.jobs, jobId, 'assets', filename);
+    const filePath = readableAssetPath(req.params, req.userId);
     
-    if (!fs.existsSync(filePath)) {
+    if (!filePath || !canDeleteFromJob(findJob(jobId), req.userId, await getUserJobIds(req.userId))) {
       return res.status(404).json({ error: 'Asset not found' });
     }
     

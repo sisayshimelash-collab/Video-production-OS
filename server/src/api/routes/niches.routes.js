@@ -158,7 +158,7 @@ router.put('/:id', async (req, res, next) => {
     } = req.body;
 
     // Check if niche exists
-    const existing = await nicheModel.getNicheById(req.params.id);
+    const existing = await nicheModel.getNicheById(req.params.id, req.userId);
     if (!existing) {
       return res.status(404).json({ error: 'Niche not found' });
     }
@@ -210,7 +210,7 @@ router.put('/:id', async (req, res, next) => {
 
 router.delete('/:id', async (req, res, next) => {
   try {
-    const existing = await nicheModel.getNicheById(req.params.id);
+    const existing = await nicheModel.getNicheById(req.params.id, req.userId);
     if (!existing) {
       return res.status(404).json({ error: 'Niche not found' });
     }
@@ -226,6 +226,9 @@ router.delete('/:id', async (req, res, next) => {
 
 router.get('/:id/prompts', async (req, res, next) => {
   try {
+    if (!(await nicheModel.getNicheById(req.params.id, req.userId))) {
+      return res.status(404).json({ error: 'Niche not found' });
+    }
     const prompts = await promptModel.getPromptsByNicheId(req.params.id);
     res.json(prompts);
   } catch (error) {
@@ -248,7 +251,7 @@ router.post('/:id/prompts', async (req, res, next) => {
     }, 'Creating prompt - validation check');
 
     // Check if niche exists
-    const niche = await nicheModel.getNicheById(req.params.id);
+    const niche = await nicheModel.getNicheById(req.params.id, req.userId);
     if (!niche) {
       logger.warn({ nicheId: req.params.id }, 'Niche not found');
       return res.status(404).json({ error: 'Niche not found' });
@@ -295,6 +298,9 @@ router.post('/:id/prompts', async (req, res, next) => {
 
 router.put('/:nicheId/prompts/:promptId/activate', async (req, res, next) => {
   try {
+    if (!(await nicheModel.getNicheById(req.params.nicheId, req.userId))) {
+      return res.status(404).json({ error: 'Niche not found' });
+    }
     await promptModel.activatePrompt(req.params.nicheId, req.params.promptId);
     res.json({ message: 'Prompt activated successfully' });
   } catch (error) {

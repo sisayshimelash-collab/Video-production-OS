@@ -5,7 +5,8 @@ const path = require('path');
 const fs = require('fs');
 const config = require('../../config');
 const logger = require('../../lib/logger');
-const { ValidationError } = require('../../lib/errors');
+const { ValidationError, NotFoundError } = require('../../lib/errors');
+const { canReadJob, resolveOwnUpload } = require('../../lib/ownership');
 const { requireAuth } = require('../middleware/auth.middleware');
 const jobManager = require('../../jobs/job.manager');
 const { runPipeline } = require('../../jobs/pipeline');
@@ -16,6 +17,16 @@ const router = express.Router();
 
 // Protect all job routes with authentication
 router.use(requireAuth);
+
+// Every /:id route: the job must belong to the signed-in user. Same 404 as a job that does not exist.
+router.param('id', (req, res, next, id) => {
+  try {
+    if (!canReadJob(jobManager.getJob(id), req.userId)) throw new NotFoundError(`Job not found: ${id}`);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * Valid edge-tts voice IDs the client is allowed to request.
@@ -84,6 +95,10 @@ router.post('/', async (req, res, next) => {
         
         if (!scene.filePath || typeof scene.filePath !== 'string') {
           throw new ValidationError(`Scene ${i + 1}: File path is required`);
+        }
+
+        if (!resolveOwnUpload(scene.filePath, req.userId)) {
+          throw new ValidationError(`Scene ${i + 1}: File must be one of your uploads`);
         }
         
         if (!scene.fileType || !['image', 'video'].includes(scene.fileType)) {
@@ -201,7 +216,7 @@ router.post('/', async (req, res, next) => {
       
       try {
         console.log('📦 jobs.routes.js - Loading niche from DB:', nicheId);
-        nicheData = await nicheModel.getNicheById(nicheId);
+        nicheData = await nicheModel.getNicheById(nicheId, req.userId);
         console.log('✅ jobs.routes.js - Niche loaded:', {
           id: nicheData?.id,
           name: nicheData?.name,
@@ -381,13 +396,13 @@ router.post('/', async (req, res, next) => {
 
 /**
  * GET /api/jobs
- * List all jobs, sorted by creation date (newest first).
+ * List the signed-in user's jobs, sorted by creation date (newest first).
  *
  * Returns: Job summary array
  */
 router.get('/', (req, res, next) => {
   try {
-    const jobs = jobManager.listJobs();
+    const jobs = jobManager.listJobs().filter((job) => canReadJob(job, req.userId));
     res.json(jobs);
   } catch (err) {
     next(err);
@@ -436,21 +451,13 @@ router.get('/:id', (req, res, next) => {
  *   GET  /api/jobs/:id/scenes/:index/alternatives?q=optional+search+words
  *   POST /api/jobs/:id/scenes/:index/swap   { candidateId } | { mode: 'card' }   -> 202
  * Progress is reported in job.swap ({status: working|done|failed}) and job.videoRevision.
- * Only the job's owner may use these.
  */
-function assertOwner(job, req) {
-  if (job.userId != null && req.userId != null && String(job.userId) !== String(req.userId)) {
-    const { NotFoundError } = require('../../lib/errors');
-    throw new NotFoundError(`Job ${job.id} not found`);
-  }
-}
 function swapService(req) {
   return (req.app.locals && req.app.locals.swapService) || require('../../services/swap/swap.service').getSwapService();
 }
 
 router.get('/:id/scenes/:index/alternatives', async (req, res, next) => {
   try {
-    assertOwner(jobManager.getJob(req.params.id), req);
     const out = await swapService(req).listAlternatives(req.params.id, Number(req.params.index), { query: req.query.q, shot: req.query.shot });
     res.json(out);
   } catch (err) { next(err); }
@@ -459,7 +466,6 @@ router.get('/:id/scenes/:index/alternatives', async (req, res, next) => {
 router.get('/:id/scenes/:index/thumb', async (req, res, next) => {
   try {
     const job = jobManager.getJob(req.params.id);
-    assertOwner(job, req);
     const scene = (job.scenes || []).find((s) => s.index === Number(req.params.index));
     if (!scene) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Scene not found' } });
     const { getSceneThumbnail } = require('../../services/swap/scene-thumb');
@@ -478,7 +484,6 @@ router.get('/:id/scenes/:index/thumb', async (req, res, next) => {
 
 router.post('/:id/scenes/:index/swap', async (req, res, next) => {
   try {
-    assertOwner(jobManager.getJob(req.params.id), req);
     const body = req.body || {};
     const choice = body.mode === 'card' ? { mode: 'card' } : { candidateId: body.candidateId, shot: body.shot };
     const out = await swapService(req).swapScene(req.params.id, Number(req.params.index), choice);

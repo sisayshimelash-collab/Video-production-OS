@@ -9,6 +9,7 @@ const config = require('../../config');
 const logger = require('../../lib/logger');
 const { requireAuth } = require('../middleware/auth.middleware');
 const { ValidationError } = require('../../lib/errors');
+const { resolveOwnUpload } = require('../../lib/ownership');
 
 const router = express.Router();
 
@@ -165,8 +166,8 @@ router.post('/validate', requireAuth, async (req, res, next) => {
         errors.push(`Scene ${i + 1}: File is required`);
       } else {
         // Check if file exists
-        const fullPath = path.join(config.storage.root, scene.filePath);
-        if (!fs.existsSync(fullPath)) {
+        const fullPath = resolveOwnUpload(scene.filePath, req.userId);
+        if (!fullPath || !fs.existsSync(fullPath)) {
           errors.push(`Scene ${i + 1}: Uploaded file not found`);
         }
       }
@@ -203,14 +204,10 @@ router.get('/preview', requireAuth, async (req, res, next) => {
     }
     
     // Security: Ensure path is within custom-uploads and belongs to user
-    const userId = req.userId.toString();
-    const expectedPrefix = `custom-uploads/${userId}/`;
-    
-    if (!filePath.startsWith(expectedPrefix)) {
+    const fullPath = resolveOwnUpload(filePath, req.userId);
+    if (!fullPath) {
       throw new ValidationError('Access denied: Invalid file path');
     }
-    
-    const fullPath = path.join(config.storage.root, filePath);
     
     if (!fs.existsSync(fullPath)) {
       return res.status(404).json({ error: 'File not found' });
