@@ -6,6 +6,7 @@ const { requireAuth } = require('../middleware/auth.middleware');
 const contentModel = require('../../models/content.model');
 const nicheModel = require('../../models/niche.model');
 const jobManager = require('../../jobs/job.manager');
+const { runPipeline } = require('../../jobs/pipeline');
 const logger = require('../../lib/logger');
 
 const router = express.Router();
@@ -243,19 +244,27 @@ router.post('/:id/generate', async (req, res, next) => {
     }
     
     // Create job
-    const job = jobManager.createJob({
-      script: item.script.trim(),
-      videoMode: 'documentary', // Default mode
+    const job = jobManager.createJob(
+      item.script.trim(),
       voiceModel,
+      'documentary', // Default mode
       ttsProvider,
-      useWikimedia: false,
-      allowQuoteCards: false,
-      customPrompt: niche.activePrompt.promptText,
-      nicheId: niche.id,
-      nicheName: niche.name,
-      contentId: item.id, // Link back to content item
-      contentTitle: item.title
-    });
+      false, // useWikimedia
+      false, // allowQuoteCards
+      niche.activePrompt.promptText,
+      niche.id,
+      niche.name,
+      niche, // AI image settings (visualMode, character*)
+      req.userId,
+      {
+        autoApprove: true, // the Ideas tab has no keyword review screen, so a pause would never end
+        contentId: item.id,
+        contentTitle: item.title,
+      }
+    );
+
+    // Runs in the background; failures are recorded on the job by the pipeline
+    runPipeline(job.id).catch(() => {});
     
     logger.info({ 
       jobId: job.id,

@@ -114,7 +114,7 @@ export function ContentList({ nicheId, niche, onBack, onUpdate }) {
       
       const result = await generateFromContent(id)
       
-      alert(`✅ Video generation started!\n\nJob ID: ${result.job.id}\nTitle: ${title}\n\nCheck the Create tab to monitor progress.`)
+      alert(`✅ Video generation started!\n\nJob ID: ${result.job.id}\nTitle: ${title}\n\nIt will appear in the Library tab when it is ready.`)
     } catch (err) {
       setError(err.message)
     } finally {

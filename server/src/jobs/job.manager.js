@@ -77,7 +77,7 @@ function persistJob(job) {
  * @param {string|null} nicheName         - Niche name for display (optional)
  * @param {Object|null} aiSettings        - AI generation settings from niche (optional)
  * @param {number|null} userId            - Owner
- * @param {Object}      options           - { autoMode, autoApprove } zero-config flags
+ * @param {Object}      options           - { autoMode, autoApprove } zero-config flags; { contentId, contentTitle } Ideas-tab link
  * @returns {Object} The created job object
  */
 function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProvider = null, useWikimedia = true, allowQuoteCards = false, customPrompt = null, nicheId = null, nicheName = null, aiSettings = null, userId = null, options = {}) {
@@ -99,6 +99,8 @@ function createJob(script, voiceModel = null, videoMode = 'documentary', ttsProv
     nicheId,           // stored for analytics and prompt usage tracking
     nicheName,         // stored for display in UI
     userId,            // stored for database persistence and user isolation
+    contentId: options.contentId || null,       // Ideas-tab item this video was made from (its custom music is used)
+    contentTitle: options.contentTitle || null,
 
     // Zero-config mode: pipeline derives a creative brief (preset, voice, mode,
     // caption style, visual guidance) from the script and skips KEYWORD_REVIEW.
@@ -686,6 +688,7 @@ function listJobs() {
       const job = getJob(entry.name);
       jobs.push({
         id: job.id,
+        userId: job.userId ?? null,
         status: job.status,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
