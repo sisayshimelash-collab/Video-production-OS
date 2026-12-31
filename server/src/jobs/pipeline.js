@@ -657,7 +657,8 @@ async function runPipeline(jobId) {
       {
         contentId: job.contentId || null,
         nicheId: job.nicheId || null,
-        narrativeContext: job.narrativeContext || null,
+        userId: job.userId ?? null,
+        narrativeContext: musicNarrative(job),
         videoMode: job.videoMode || 'documentary',
       },
       log
@@ -849,4 +850,18 @@ async function runPipeline(jobId) {
   }
 }
 
-module.exports = { runPipeline };
+/**
+ * The narrative analysis in the shape the music selector needs. The job stores only the themes at the top
+ * level; each scene carries its own phase and intensity. Null when no scene was analysed.
+ */
+function musicNarrative(job) {
+  const analysed = (job.scenes || []).map((s) => s.narrativeContext).filter((n) => n && Number.isFinite(n.emotionalIntensity));
+  if (!analysed.length) return null;
+  return {
+    themes: job.narrativeContext || null,
+    structure: analysed.map((n) => ({ narrativePhase: n.phase })),
+    emotionalFlow: analysed.map((n) => ({ emotionalIntensity: n.emotionalIntensity })),
+  };
+}
+
+module.exports = { runPipeline, musicNarrative };

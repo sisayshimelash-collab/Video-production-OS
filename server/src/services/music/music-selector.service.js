@@ -25,6 +25,7 @@ const musicPoolModel = require('../../models/music-pool.model');
  * 4. Mode-based fallback (based on videoMode)
  * 
  * @param {Object} options
+ * @param {number} options.userId - Owner of the job; only this user's music is considered
  * @param {number} options.contentId - Optional content ID
  * @param {number} options.nicheId - Optional niche ID
  * @param {Object} options.narrativeContext - Optional narrative analysis
@@ -32,13 +33,13 @@ const musicPoolModel = require('../../models/music-pool.model');
  * @param {Object} log - Logger instance
  * @returns {Promise<Object|null>} Selected music track with config, or null if no music
  */
-async function selectMusicForJob({ contentId, nicheId, narrativeContext, videoMode }, log) {
+async function selectMusicForJob({ userId, contentId, nicheId, narrativeContext, videoMode }, log) {
   try {
     // Priority 1: Content-specific custom music
     if (contentId) {
-      const content = await getContentById(contentId);
+      const content = await getContentById(contentId, userId);
       if (content && content.customMusicId) {
-        const music = await getMusicById(content.customMusicId);
+        const music = await getMusicById(content.customMusicId, userId);
         if (music) {
           log.info({ 
             musicId: music.id, 
@@ -61,9 +62,9 @@ async function selectMusicForJob({ contentId, nicheId, narrativeContext, videoMo
 
     // Priority 2: Niche default music
     if (nicheId) {
-      const niche = await getNicheById(nicheId);
+      const niche = await getNicheById(nicheId, userId);
       if (niche && niche.defaultMusicId) {
-        const music = await getMusicById(niche.defaultMusicId);
+        const music = await getMusicById(niche.defaultMusicId, userId);
         if (music) {
           log.info({ 
             musicId: music.id, 
@@ -87,7 +88,7 @@ async function selectMusicForJob({ contentId, nicheId, narrativeContext, videoMo
 
     // Priority 3: Narrative-driven selection
     if (narrativeContext && narrativeContext.emotionalFlow && narrativeContext.emotionalFlow.length > 0) {
-      const music = await selectMusicByNarrative(narrativeContext, nicheId, log);
+      const music = await selectMusicByNarrative(narrativeContext, nicheId, userId, log);
       if (music) {
         // If music came from pool, it already has config
         if (music.config) {
@@ -124,7 +125,7 @@ async function selectMusicForJob({ contentId, nicheId, narrativeContext, videoMo
     }
 
     // Priority 4: Mode-based fallback
-    const music = await selectMusicByMode(videoMode, log);
+    const music = await selectMusicByMode(videoMode, userId, log);
     if (music) {
       log.info({ 
         musicId: music.id, 
@@ -155,10 +156,11 @@ async function selectMusicForJob({ contentId, nicheId, narrativeContext, videoMo
  * 
  * @param {Object} narrativeContext - Narrative analysis data
  * @param {number|null} nicheId - Optional niche ID for music pool
+ * @param {number|null} userId - Owner of the job
  * @param {Object} log - Logger instance
  * @returns {Promise<Object|null>} Selected music track
  */
-async function selectMusicByNarrative(narrativeContext, nicheId, log) {
+async function selectMusicByNarrative(narrativeContext, nicheId, userId, log) {
   try {
     const { emotionalFlow, themes, structure } = narrativeContext;
 
@@ -226,13 +228,13 @@ async function selectMusicByNarrative(narrativeContext, nicheId, log) {
 
     // If nicheId provided, try music pool first
     if (nicheId) {
-      const hasPool = await musicPoolModel.hasMultiMusicSetup(nicheId);
+      const hasPool = await musicPoolModel.hasMultiMusicSetup(nicheId, userId);
       
       if (hasPool) {
         log.info({ nicheId, mood, energyLevel }, "Niche has multi-music pool - selecting from pool");
         
         // Get music from pool matching mood and energy
-        const poolTracks = await musicPoolModel.getMusicByMoodAndEnergy(nicheId, mood, energyLevel);
+        const poolTracks = await musicPoolModel.getMusicByMoodAndEnergy(nicheId, userId, mood, energyLevel);
         
         if (poolTracks.length > 0) {
           // Select track with highest priority and least usage
@@ -273,7 +275,7 @@ async function selectMusicByNarrative(narrativeContext, nicheId, log) {
         log.info({ nicheId, mood, energyLevel }, "No exact mood/energy match - trying relaxed constraints");
         
         // Try just mood match (any energy)
-        const allPoolTracks = await musicPoolModel.getMusicPoolByNiche(nicheId);
+        const allPoolTracks = await musicPoolModel.getMusicPoolByNiche(nicheId, userId);
         const moodMatches = allPoolTracks.filter(t => t.effective_mood === mood);
         
         if (moodMatches.length > 0) {
@@ -310,7 +312,7 @@ async function selectMusicByNarrative(narrativeContext, nicheId, log) {
         }
         
         // Still no match - use default from pool
-        const defaultTrack = await musicPoolModel.getDefaultMusic(nicheId);
+        const defaultTrack = await musicPoolModel.getDefaultMusic(nicheId, userId);
         if (defaultTrack) {
           await musicPoolModel.trackMusicUsage(defaultTrack.pool_id);
           
@@ -353,11 +355,11 @@ async function selectMusicByNarrative(narrativeContext, nicheId, log) {
       phaseCount[a] > phaseCount[b] ? a : b
     );
     
-    let music = await getMusicForNarrativeContext(dominantPhase, energyLevel);
+    let music = await getMusicForNarrativeContext(dominantPhase, energyLevel, userId);
     
     // Try mood-based selection from global library
     if (!music) {
-      music = await getMusicByMoodAndEnergy(mood, energyLevel);
+      music = await getMusicByMoodAndEnergy(mood, energyLevel, userId);
     }
 
     return music;
@@ -371,7 +373,7 @@ async function selectMusicByNarrative(narrativeContext, nicheId, log) {
 /**
  * Select music based on video mode
  */
-async function selectMusicByMode(videoMode, log) {
+async function selectMusicByMode(videoMode, userId, log) {
   const modeMusicMap = {
     'documentary': { mood: 'cinematic', energy: 'medium' },
     'short': { mood: 'energetic', energy: 'very_high' },
@@ -383,7 +385,7 @@ async function selectMusicByMode(videoMode, log) {
 
   const modePreference = modeMusicMap[videoMode] || { mood: 'cinematic', energy: 'medium' };
   
-  return await getMusicByMoodAndEnergy(modePreference.mood, modePreference.energy);
+  return await getMusicByMoodAndEnergy(modePreference.mood, modePreference.energy, userId);
 }
 
 /**

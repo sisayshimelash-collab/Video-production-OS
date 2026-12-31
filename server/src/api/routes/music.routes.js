@@ -103,7 +103,7 @@ router.get('/', async (req, res) => {
  */
 router.get('/stats', async (req, res) => {
   try {
-    const stats = await getMusicStats();
+    const stats = await getMusicStats(req.userId);
     res.json({ success: true, stats });
   } catch (err) {
     log.error({ err }, 'Failed to get music stats');
@@ -204,7 +204,7 @@ router.put('/:id', async (req, res) => {
       }
     }
 
-    const music = await updateMusic(req.params.id, {
+    const music = await updateMusic(req.params.id, req.userId, {
       name,
       mood,
       energyLevel,

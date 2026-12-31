@@ -61,7 +61,7 @@ async function getMusicById(id, userId) {
       updated_at as updatedAt
     FROM music_library
     WHERE id = ? AND user_id = ?
-  `, [id]);
+  `, [id, userId ?? null]);
 
   if (music.length === 0) return null;
 
@@ -73,9 +73,9 @@ async function getMusicById(id, userId) {
 }
 
 /**
- * Get music tracks by mood and energy level
+ * Get one of the user's tracks by mood and energy level
  */
-async function getMusicByMoodAndEnergy(mood, energyLevel) {
+async function getMusicByMoodAndEnergy(mood, energyLevel, userId) {
   const [music] = await pool.query(`
     SELECT 
       id,
@@ -94,9 +94,10 @@ async function getMusicByMoodAndEnergy(mood, energyLevel) {
     WHERE is_active = TRUE
       AND mood = ?
       AND energy_level = ?
+      AND user_id = ?
     ORDER BY RAND()
     LIMIT 1
-  `, [mood, energyLevel]);
+  `, [mood, energyLevel, userId ?? null]);
 
   if (music.length === 0) return null;
 
@@ -110,7 +111,7 @@ async function getMusicByMoodAndEnergy(mood, energyLevel) {
 /**
  * Get recommended music for narrative phase and emotional intensity
  */
-async function getMusicForNarrativeContext(narrativePhase, emotionalIntensity) {
+async function getMusicForNarrativeContext(narrativePhase, emotionalIntensity, userId) {
   const [music] = await pool.query(`
     SELECT 
       ml.id,
@@ -131,9 +132,10 @@ async function getMusicForNarrativeContext(narrativePhase, emotionalIntensity) {
     WHERE smm.narrative_phase = ?
       AND smm.emotional_intensity = ?
       AND ml.is_active = TRUE
+      AND ml.user_id = ?
     ORDER BY smm.priority DESC, RAND()
     LIMIT 1
-  `, [narrativePhase, emotionalIntensity]);
+  `, [narrativePhase, emotionalIntensity, userId ?? null]);
 
   if (music.length === 0) return null;
 
@@ -175,7 +177,7 @@ async function createMusic({
 /**
  * Update music track metadata
  */
-async function updateMusic(id, { 
+async function updateMusic(id, userId, { 
   name, 
   mood, 
   energyLevel, 
@@ -190,11 +192,11 @@ async function updateMusic(id, {
     `UPDATE music_library 
      SET name = ?, mood = ?, energy_level = ?, tempo_bpm = ?, genre = ?, 
          is_loop_friendly = ?, tags = ?, license_type = ?, attribution = ?
-     WHERE id = ?`,
-    [name, mood, energyLevel, tempoBpm, genre, isLoopFriendly, JSON.stringify(tags), licenseType, attribution, id]
+     WHERE id = ? AND user_id = ?`,
+    [name, mood, energyLevel, tempoBpm, genre, isLoopFriendly, JSON.stringify(tags), licenseType, attribution, id, userId]
   );
 
-  return await getMusicById(id);
+  return await getMusicById(id, userId);
 }
 
 /**
@@ -208,30 +210,30 @@ async function deleteMusic(id) {
 /**
  * Get music statistics grouped by mood and genre
  */
-async function getMusicStats() {
+async function getMusicStats(userId) {
   const [moodStats] = await pool.query(`
     SELECT mood, COUNT(*) as count
     FROM music_library
-    WHERE is_active = TRUE
+    WHERE is_active = TRUE AND user_id = ?
     GROUP BY mood
     ORDER BY count DESC
-  `);
+  `, [userId]);
 
   const [genreStats] = await pool.query(`
     SELECT genre, COUNT(*) as count
     FROM music_library
-    WHERE is_active = TRUE
+    WHERE is_active = TRUE AND user_id = ?
     GROUP BY genre
     ORDER BY count DESC
-  `);
+  `, [userId]);
 
   const [energyStats] = await pool.query(`
     SELECT energy_level as energyLevel, COUNT(*) as count
     FROM music_library
-    WHERE is_active = TRUE
+    WHERE is_active = TRUE AND user_id = ?
     GROUP BY energy_level
     ORDER BY FIELD(energy_level, 'low', 'medium', 'high', 'very_high')
-  `);
+  `, [userId]);
 
   const [totals] = await pool.query(`
     SELECT 
@@ -239,8 +241,8 @@ async function getMusicStats() {
       SUM(duration_seconds) as totalDurationSeconds,
       AVG(duration_seconds) as avgDurationSeconds
     FROM music_library
-    WHERE is_active = TRUE
-  `);
+    WHERE is_active = TRUE AND user_id = ?
+  `, [userId]);
 
   return {
     byMood: moodStats,
