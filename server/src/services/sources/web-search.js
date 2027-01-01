@@ -13,6 +13,7 @@
  */
 
 const cheerio = require('cheerio');
+const { newPrivatePage } = require('./private-page');
 
 const BLOCKED_HOSTS = /(^|\.)(google\.[a-z.]+|youtube\.com|youtu\.be|facebook\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|pinterest\.[a-z.]+|linkedin\.com|reddit\.com|amazon\.[a-z.]+|ebay\.[a-z.]+|quora\.com|wikipedia\.org|duckduckgo\.com|bing\.com)$/i;
 const MAX_TEXT_CHARS = 120000;
@@ -103,7 +104,7 @@ function createWebSearch({ getBrowser, log }) {
 
   async function withPage(fn, { blockHeavy = true } = {}) {
     const browser = await getBrowser();
-    const page = await browser.newPage();
+    const page = await newPrivatePage(browser);
     try {
       await page.setUserAgent(UA);
       await page.setViewport({ width: 1280, height: 900 });

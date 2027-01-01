@@ -12,6 +12,7 @@ const path = require('path');
 const config = require('../../config');
 const { spawn } = require('child_process');
 const { launchBrowser, startEncoder, SourceRecordError } = require('../sources/source-recorder');
+const { newPrivatePage } = require('../sources/private-page');
 const { buildHtml } = require('./templates');
 
 const DEADLINE_MS = 240000;
@@ -67,7 +68,7 @@ async function recordMotionClip(o) {
   let encoder;
   const deadline = setTimeout(() => { try { if (page) page.close(); } catch { /* ignore */ } }, DEADLINE_MS);
   try {
-    page = await browser.newPage();
+    page = await newPrivatePage(browser);
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
     await page.setRequestInterception(true);
     page.on('request', (req) => {

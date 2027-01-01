@@ -18,6 +18,7 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const config = require('../../config');
 const { isUsableUrl, isPrivateHost } = require('./web-search');
+const { newPrivatePage } = require('./private-page');
 
 const WIKI_URL = /^https:\/\/([a-z-]+\.)?wikipedia\.org\/wiki\/[^\s]+$/i;
 const ALLOWED_HOST = /(^|\.)(wikipedia|wikimedia)\.org$/i;
@@ -44,13 +45,33 @@ function findChrome() {
   return null;
 }
 
+const MEMORY_DIR = '/dev/shm';
+const MEMORY_DIR_MIN_BYTES = 512 * 1024 * 1024; // small containers give it 64 MB, which Chrome needs for itself
+
+/**
+ * Folder for Chrome's throw-away profile: memory when there is room, else undefined (the system temp folder).
+ * Chrome waits for profile writes when it starts, draws its first frame and closes; on a slow disk that took
+ * a 3 s recording to over a minute.
+ */
+function profileParentDir({ platform = process.platform, dir = MEMORY_DIR, statfs = fs.statfsSync, access = fs.accessSync } = {}) {
+  if (platform !== 'linux') return undefined;
+  try {
+    access(dir, fs.constants.W_OK);
+    const s = statfs(dir);
+    return s.bavail * s.bsize >= MEMORY_DIR_MIN_BYTES ? dir : undefined;
+  } catch { return undefined; }
+}
+
 async function launchBrowser() {
   const executablePath = findChrome();
   if (!executablePath) throw new SourceRecordError('No Chrome/Chromium found (set VPOS_CHROME_PATH)', 'NO_BROWSER');
-  const puppeteer = require('puppeteer-core');
+  const { PuppeteerNode } = require('puppeteer-core');
+  // Puppeteer creates the profile folder inside temporaryDirectory and deletes it when the browser closes
+  const puppeteer = new PuppeteerNode({ isPuppeteerCore: true, configuration: async () => ({ temporaryDirectory: profileParentDir() }) });
   return puppeteer.launch({
     executablePath,
     headless: true,
+    timeout: 60000, // starting Chrome can take over 30 s when the disk is busy
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--font-render-hinting=none', '--mute-audio'],
   });
 }
@@ -268,7 +289,7 @@ async function recordSourceClip(o) {
   let encoder;
   const deadline = setTimeout(() => { try { if (page) page.close(); } catch { /* ignore */ } }, CAPTURE_DEADLINE_MS);
   try {
-    page = await browser.newPage();
+    page = await newPrivatePage(browser);
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
     await page.setRequestInterception(true);
     page.on('request', (req) => {
@@ -312,4 +333,4 @@ async function recordSourceClip(o) {
   }
 }
 
-module.exports = { recordSourceClip, launchBrowser, findChrome, startEncoder, SourceRecordError, WIKI_URL };
+module.exports = { recordSourceClip, launchBrowser, profileParentDir, findChrome, startEncoder, SourceRecordError, WIKI_URL };
